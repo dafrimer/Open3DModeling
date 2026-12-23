@@ -245,7 +245,15 @@ h1, h2, h3, p { margin: 0; }
 .part-row small { margin-top: 1px; color: var(--muted); font-size: 10px; }
 .text-button { margin-top: 3px; padding: 5px 0; border: 0; background: none; color: var(--accent); text-decoration: underline; font-size: 12px; }
 .preview-controls { display: grid; gap: 8px; margin: 0; padding: 0; min-width: 0; border: 0; }
-.physics-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.try-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fit-scene { display: grid; gap: 8px; padding: 10px; border: 1px solid #dce3f6; border-radius: 9px; background: #f5f7fd; overflow-wrap: anywhere; }
+.fit-scene h3 { margin-top: 3px; font-size: 15px; line-height: 1.25; }
+.fit-scene .fit-play { background: var(--accent); color: #fff; }
+.fit-scene .fit-play:hover:not(:disabled) { background: #293a7e; }
+.fit-scene .text-button:disabled { opacity: .6; }
+.fit-scrubber { background: #fff; }
+.fit-result { padding: 7px 8px; border-radius: 6px; background: #e7f3eb; color: #225840; font-size: 12px; line-height: 1.45; }
+.fit-result[data-outcome="blocked"] { background: #fcf0dc; color: #714618; }
 .action-button { min-height: 34px; padding: 4px 11px; border: 1px solid #d5ddef; border-radius: 7px; color: var(--accent); background: #f2f4fd; font-size: 12px; font-weight: 680; }
 .action-button:hover:not(:disabled), .action-button[aria-pressed="true"] { background: #e4e9fc; }
 .action-button:disabled { opacity: .6; }
@@ -294,6 +302,9 @@ h1, h2, h3, p { margin: 0; }
   .submit-button { min-height: 39px; }
   .workspace { --surface-gap: 11px; padding-bottom: 11px; scroll-margin-top: 114px; }
   .stage { position: relative; height: clamp(225px, 41svh, 390px); }
+  .workspace[data-mode="try"] .stage { height: clamp(205px, 35svh, 335px); }
+  .try-actions > button { min-height: 40px; }
+  .fit-scrubber input[type="range"] { min-height: 34px; }
   .viewport { --inspector-inset: 0px; }
   .canvas-header { max-width: calc(100% - 2 * var(--surface-gap)); }
   .canvas-message-area { right: var(--surface-gap); }

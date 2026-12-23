@@ -12,9 +12,11 @@ Enter a prompt or pick a built-in example:
 | `Make a cable clip for an 8 mm cable` | Open ring, mounting screw hole, and an 8 mm reference cable. |
 | `Make a 40 mm wide right-angle mounting bracket` | Four through holes, two per leg. |
 
-**Editor**: orbit and inspect the model; change dimensions with the sliders or send a follow-up such as `set board thickness to 15.9 mm`. **Try it**: section the model, separate and hide fit references, or drag and drop the part in a rigid-body preview. The drop uses an approximate collision shape and does not test flex, loads, or material strength. **Build it**: preview the part against a print bed, check the footprint, and download STEP, STL, or 3MF. The exports exclude fit references; set the actual printer and slicing options in your slicer. Verify fit and suitability on a physical test piece before use.
+- **Editor:** Run a starter part with one click, edit its dimensions with sliders, or send a follow-up such as `set board thickness to 15.9 mm`. Custom plans use prompt revisions (with OpenRouter) or updated plans (from an MCP client), not sliders.
+- **Try it:** Slide the drywall onto the clip, try to push the cable through the opening, or lower the bracket onto locating pins. Use Play fit or scrub the approach. The cable stops when it touches the rigid lips; the scene does not estimate how far the clip can flex. Custom plans can include a fixed reference for a sampled fit check. Section, exploded view, and the optional floor drop are separate tools. No stress, material-strength, or load certification is performed.
+- **Build it:** Preview the part on a print bed and download STEP, STL, or 3MF. The print files exclude fit references. Set the printer, orientation, and supports in your slicer and check fit on a physical test piece.
 
-The prototype recognizes the three part families above and runs without any model subscription or API key. It is not a general-purpose LLM or Python execution service. To use it from an assistant, connect its MCP client; no particular provider or model is required. Prompts and MCP calls use the same validated dimensions and immutable revision store. New families belong in `app/designs.py` and `app/geometry.py`.
+Without a prompt-model key, the browser uses the three built-in recipes. To generate a different shape, enable OpenRouter below or use an MCP client. Custom plans are bounded to one connected solid built by adding or subtracting boxes and axis-aligned cylinders. The studio validates and exports the CAD itself; it never runs model-generated code.
 
 ## Run locally
 
@@ -26,6 +28,12 @@ docker run --rm -p 127.0.0.1:8000:8000 -v open3d-data:/data open3dmodeling:local
 ```
 
 Open <http://127.0.0.1:8000>. The named volume preserves model revisions across restarts. The image runs the UI and backend together; neither a CDN nor an external inference service is required. The published GitHub Actions image targets `linux/amd64`.
+
+### Enable an AI model for browser prompts
+
+Give the server a dedicated `OPENROUTER_API_KEY`. For Docker, pass `-e OPENROUTER_API_KEY` from the environment, or supply it through your container secret manager. The default [OpenRouter model](https://openrouter.ai/anthropic/claude-sonnet-5.6) is `anthropic/claude-sonnet-5.6`; set `OPEN3D_PROMPT_MODEL` to use another model that [supports structured output](https://openrouter.ai/docs/guides/features/structured-outputs), such as the lower-cost `anthropic/claude-haiku-5.5`.
+
+When enabled, free-form prompts and the design being revised are sent to OpenRouter and its selected provider. Starter buttons and dimension sliders still work locally. For a first custom prompt, try `Make a 72 × 26 × 30 mm holder with three 12 mm vertical blind holes, leaving a 3 mm floor`. The app asks for clarification or reports an error instead of silently substituting a starter part.
 
 ## Install on Kubernetes
 
@@ -40,10 +48,23 @@ Use a digest or a commit tag instead of `:main` for reproducible deployments. Yo
 
 For shared use, point your **existing authenticated reverse proxy** at `cad-studio.cad.svc:8000`. Nothing is exposed publicly by the chart. The API and MCP trust authorized proxy users and do not provide per-user isolation; do not expose them to the public internet unauthenticated. The bundled values run one replica with an artifact PVC. Set `persistence.existingClaim` to preserve data independently of the release. Storage defaults to a maximum of 1,024 revisions (`OPEN3D_MAX_REVISIONS`); archive old revision directories during maintenance if you reach this limit.
 
+Before enabling paid inference, put both the UI and `/mcp` behind authentication. Use a dedicated spend-capped key in a Kubernetes Secret and allow DNS and HTTPS egress to `openrouter.ai` through your cluster's egress policy. Reference the Secret rather than placing its value in Helm values:
+
+```yaml
+# Additional chart values. The named Secret must already exist in the release namespace.
+env:
+  - name: OPENROUTER_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: open3dmodeling-llm
+        key: api-key
+```
+
 ## Agent and developer interfaces
 
-- **MCP**: Streamable HTTP at `/mcp`; `list_examples`, `generate_model(prompt, revision?)`, `update_parameters(revision, parameters)`.
-- **REST**: `/docs` for OpenAPI; `/api/examples`, `/api/design`, and immutable revision URLs for downloads. Dimensions use millimeters, GLB uses glTF meters.
+- **MCP**: Streamable HTTP at `/mcp`; `list_examples`, `generate_model(prompt, revision?)`, `update_parameters(revision, parameters)`, and `build_cad_plan(plan)`. The last tool lets a connected assistant create custom CAD with its own configured model without a studio API key. Open the result in the viewer at `/?revision=<revision>` on the same host.
+- **OpenCode client:** Run `opencode mcp add open3dmodeling --url http://127.0.0.1:8000/mcp` from its project (replace the base URL with your studio's URL). `opencode mcp list` should show it connected. Ask OpenCode to use `build_cad_plan` and return a viewer link. Use its normal MCP authentication setup if the proxy requires it.
+- **REST**: `/docs` for OpenAPI; `/api/examples`, `/api/prompt-engine`, `/api/design`, `/api/plan`, and immutable revision URLs for downloads. Dimensions use millimeters; GLB uses glTF meters.
 - **Development**: Python 3.12, `libgl1`, `libglib2.0-0` (or its t64 equivalent), and Node.js 22. Install with `pip install -r requirements.txt` and `npm ci --prefix web`, then run `npm run build --prefix web` and `uvicorn app.server:app`. No running Kubernetes is required.
 - **Checks**: `pip install pytest==8.4.2` and `python -m pytest -q tests/test_studio.py`; `npm run build --prefix web`; `helm lint --strict charts/cad-studio -f deploy/studio.values.yaml --set-string image.ref=open3dmodeling:local`. To exercise a built image, run `IMAGE=open3dmodeling:local bash tests/container-smoke.sh`.
 

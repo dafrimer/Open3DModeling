@@ -92,6 +92,7 @@ httpcore==1.0.9
     # via httpx
 httpx==0.29.0
     # via
+    #   -r requirements.in
     #   fastmcp
     #   mcp
 httpx-sse==0.4.3

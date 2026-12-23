@@ -1,4 +1,4 @@
-"""Bounded CAD recipes. Prompt text is never executed or sent to an external service."""
+"""Built-in CAD recipes and the offline prompt parser."""
 
 import re
 from dataclasses import dataclass
@@ -118,7 +118,7 @@ def parse_prompt(prompt: str, previous: str | None) -> tuple[str, dict[str, floa
             return kind, changes
     if previous:
         raise ValueError("Give a new supported part or a dimension with units, e.g. ‘set clip width to 28 mm’.")
-    raise ValueError("Supported parts: drywall patch clip, cable clip, and right-angle mounting bracket.")
+    raise ValueError("This studio has no prompt model connected. Try a drywall patch clip, cable clip, or right-angle mounting bracket, or use an MCP client for a custom plan.")
 
 
 def parameters_for(kind: str, changes: dict[str, float], previous: dict[str, float] | None = None) -> dict[str, float]:
