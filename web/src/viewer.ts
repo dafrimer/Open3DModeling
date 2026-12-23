@@ -1,17 +1,19 @@
 import {
-  Box3, DirectionalLight, GridHelper, Group, HemisphereLight, Material, Mesh,
-  MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, Plane, PropertyBinding,
-  Scene, Texture, Vector3, WebGLRenderer,
+  Box3, DirectionalLight, GridHelper, Group, HemisphereLight, Material, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, Plane, PlaneGeometry, PropertyBinding,
+  Raycaster, Scene, Texture, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { artifactUrl } from './api';
 import type { Design } from './api';
+import type { PhysicsCommand, PhysicsEvent } from './physics-worker';
 
 export interface PreviewOptions {
   section: number;
   exploded: boolean;
   hideReferences: boolean;
+  bedSize: number;
 }
 
 interface ModelPart {
@@ -25,10 +27,15 @@ interface Model {
   root: Group;
   parts: ModelPart[];
   materials: Set<Material>;
+  bounds: Box3;
+  printableBounds: Box3;
 }
 
 const defaultView = new Vector3(1.3, 0.92, 1.45).normalize();
-const fullPreview: PreviewOptions = { section: 100, exploded: false, hideReferences: false };
+const printView = new Vector3(0.7, 1.5, 1.1).normalize();
+const fullPreview: PreviewOptions = { section: 100, exploded: false, hideReferences: false, bedSize: 0 };
+const bedWidth = 1.45;
+const dropHeight = 0.5;
 
 function release(root: Object3D): void {
   const geometries = new Set<Mesh['geometry']>();
@@ -60,6 +67,15 @@ export class CadViewer {
   private readonly clip = new Plane(new Vector3(0, -1, 0));
   private readonly clippingPlanes = [this.clip];
   private readonly previewBounds = new Box3();
+  private readonly baseGrid = new Group();
+  private readonly printBed = new Group();
+  private readonly bodyOffset = new Vector3();
+  private readonly pointer = new Vector2();
+  private readonly ray = new Raycaster();
+  private readonly dragPlane = new Plane();
+  private readonly dragPoint = new Vector3();
+  private dragPointer: number | undefined;
+  private physics: Worker | undefined;
   private model: Model | undefined;
   private fetchModel: AbortController | undefined;
   private options = fullPreview;
@@ -83,12 +99,23 @@ export class CadViewer {
     this.controls.maxDistance = 20;
     this.controls.listenToKeyEvents(canvas);
     this.controls.addEventListener('change', this.render);
+    canvas.addEventListener('pointerdown', this.grab, true);
+    canvas.addEventListener('pointermove', this.drag, true);
+    canvas.addEventListener('lostpointercapture', this.releaseGrab);
 
     const minorGrid = new GridHelper(14, 140, 0xd4dbe8, 0xe7ebf3);
     const majorGrid = new GridHelper(14, 28, 0xcbd4e4, 0xdbe2ee);
     minorGrid.position.y = -0.003;
     majorGrid.position.y = -0.002;
-    this.scene.add(minorGrid, majorGrid, new HemisphereLight(0xffffff, 0x9ca6c4, 2.1));
+    this.baseGrid.add(minorGrid, majorGrid);
+    const bedGrid = new GridHelper(bedWidth, 20, 0x869ab6, 0xb9c9dd);
+    bedGrid.position.y = -0.003;
+    const plate = new Mesh(new PlaneGeometry(bedWidth, bedWidth), new MeshBasicMaterial({ color: 0xe9eff7 }));
+    plate.rotation.x = -Math.PI / 2;
+    plate.position.y = -0.004;
+    this.printBed.add(plate, bedGrid);
+    this.printBed.visible = false;
+    this.scene.add(this.baseGrid, this.printBed, new HemisphereLight(0xffffff, 0x9ca6c4, 2.1));
     const key = new DirectionalLight(0xfff8ef, 2.5);
     const fill = new DirectionalLight(0xdce9ff, 1.2);
     key.position.set(3, 6, 4);
@@ -136,7 +163,7 @@ export class CadViewer {
       const fitFov = Math.atan(Math.tan(halfFov) * Math.min(this.viewportAspect, 1));
       distance = radius * 1.13 / Math.sin(fitFov);
     }
-    this.camera.position.copy(this.controls.target).addScaledVector(defaultView, distance);
+    this.camera.position.copy(this.controls.target).addScaledVector(this.options.bedSize ? printView : defaultView, distance);
     this.controls.update();
     this.render();
   }
@@ -149,6 +176,7 @@ export class CadViewer {
 
   private clear(): void {
     if (!this.model) return;
+    this.stopPhysics();
     this.scene.remove(this.model.root);
     release(this.model.root);
     this.model = undefined;
@@ -243,18 +271,14 @@ export class CadViewer {
         release(root);
         throw new Error('The preview file contains no model geometry.');
       }
-      const size = bounds.getSize(new Vector3());
-      const scale = 1 / (Math.max(size.x, size.y, size.z) || 1);
-      const center = bounds.getCenter(new Vector3());
-      root.scale.setScalar(scale);
-      root.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-
+      const printableBounds = new Box3();
+      for (const part of parts) if (!part.reference) printableBounds.union(part.bounds);
       const firstModel = !this.model;
       this.clear();
-      this.model = { root, parts, materials };
+      this.model = { root, parts, materials, bounds, printableBounds };
       this.scene.add(root);
       this.updatePreview(this.model, true);
-      if (resetView || firstModel) this.reset();
+      if (resetView || firstModel || this.options.bedSize) this.reset();
     } catch (error) {
       if (signal.aborted) return;
       this.clear();
@@ -266,12 +290,117 @@ export class CadViewer {
 
   setOptions(options: PreviewOptions): void {
     const previous = this.options;
-    const layoutChanged = options.exploded !== previous.exploded || options.hideReferences !== previous.hideReferences;
+    const bedChanged = options.bedSize !== previous.bedSize;
+    const layoutChanged = bedChanged || options.exploded !== previous.exploded || options.hideReferences !== previous.hideReferences;
     this.options = options;
     if (this.model && (layoutChanged || options.section !== previous.section)) {
       this.updatePreview(this.model, layoutChanged);
+      if (bedChanged) this.reset();
     }
   }
+
+  startPhysics(onReady: () => void, onMotion: (moving: boolean) => void, onError: (message: string) => void): void {
+    const model = this.model;
+    if (!model) return;
+    if (this.physics) {
+      this.endDrag();
+      this.sendPhysics({ type: 'reset' });
+      this.reset();
+      onReady();
+      return;
+    }
+    const center = this.previewBounds.getCenter(new Vector3());
+    const meshes = model.parts.filter((part) => !part.reference).flatMap(({ group }) => group.children as Mesh[]);
+    const vertices = new Float32Array(meshes.reduce((count, mesh) => count + mesh.geometry.attributes.position.count * 3, 0));
+    model.root.updateMatrixWorld(true);
+    const vertex = new Vector3();
+    let offset = 0;
+    for (const mesh of meshes) {
+      const positions = mesh.geometry.attributes.position;
+      for (let i = 0; i < positions.count; ++i) {
+        vertex.set(positions.getX(i), positions.getY(i), positions.getZ(i)).applyMatrix4(mesh.matrixWorld).sub(center);
+        vertices[offset++] = vertex.x;
+        vertices[offset++] = vertex.y;
+        vertices[offset++] = vertex.z;
+      }
+    }
+    const worker = new Worker(new URL('./physics-worker.ts', import.meta.url), { type: 'module' });
+    this.physics = worker;
+    this.bodyOffset.copy(model.root.position).sub(center);
+    worker.onmessage = ({ data }: MessageEvent<PhysicsEvent>) => {
+      if (this.physics !== worker) return;
+      if (data.type === 'error') {
+        onError(data.message);
+      } else if (data.type === 'ready') {
+        this.previewBounds.max.y += dropHeight;
+        this.reset();
+        onReady();
+      } else if (data.type === 'moving' || data.type === 'settled') {
+        onMotion(data.type === 'moving');
+      } else if (data.type === 'pose') {
+        const { position, quaternion } = model.root;
+        const { x, y, z, w } = data.rotation;
+        quaternion.set(x, y, z, w);
+        position.copy(this.bodyOffset).applyQuaternion(quaternion).add(data.position);
+        this.render();
+      }
+    };
+    worker.onerror = ({ message }) => {
+      if (this.physics === worker) onError(message || 'The physics worker did not load.');
+    };
+    worker.postMessage({ type: 'start', center, vertices, dropHeight } satisfies PhysicsCommand, [vertices.buffer]);
+  }
+
+  private sendPhysics(command: PhysicsCommand): void { this.physics?.postMessage(command); }
+
+  private endDrag(): void {
+    if (this.dragPointer === undefined) return;
+    this.renderer.domElement.releasePointerCapture(this.dragPointer);
+    this.releaseGrab();
+  }
+
+  stopPhysics(): void {
+    if (!this.physics) return;
+    this.physics.terminate();
+    this.physics = undefined;
+    this.endDrag();
+    if (this.model) this.updatePreview(this.model, true);
+  }
+
+  private aim(event: PointerEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2);
+    this.ray.setFromCamera(this.pointer, this.camera);
+  }
+
+  private grab = (event: PointerEvent): void => {
+    if (!this.physics || !this.model || !event.isPrimary || event.button !== 0 || this.dragPointer !== undefined) return;
+    this.aim(event);
+    const targets = this.model.parts.filter((part) => !part.reference).map((part) => part.group);
+    const hit = this.ray.intersectObjects(targets)[0];
+    if (!hit) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    this.dragPointer = event.pointerId;
+    this.controls.enabled = false;
+    this.renderer.domElement.setPointerCapture(event.pointerId);
+    this.dragPlane.setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(this.dragPoint), hit.point);
+    this.sendPhysics({ type: 'grab', point: hit.point });
+    this.render();
+  };
+
+  private drag = (event: PointerEvent): void => {
+    if (!this.physics || this.dragPointer !== event.pointerId) return;
+    this.aim(event);
+    if (this.ray.ray.intersectPlane(this.dragPlane, this.dragPoint)) this.sendPhysics({ type: 'move', point: this.dragPoint });
+  };
+
+  private releaseGrab = (): void => {
+    if (this.dragPointer === undefined) return;
+    this.dragPointer = undefined;
+    this.controls.enabled = true;
+    this.sendPhysics({ type: 'release' });
+  };
 
   private updatePreview(model: Model, layoutChanged: boolean): void {
     if (layoutChanged) this.layoutParts(model);
@@ -289,19 +418,27 @@ export class CadViewer {
     this.render();
   }
 
-  private layoutParts({ root, parts }: Model): void {
-    const { exploded, hideReferences } = this.options;
+  private layoutParts({ root, parts, bounds, printableBounds }: Model): void {
+    const { exploded, hideReferences, bedSize } = this.options;
+    const activeBounds = bedSize ? printableBounds : bounds;
+    const size = activeBounds.getSize(new Vector3());
+    const scale = bedSize ? bedWidth * 1000 / bedSize : 1 / Math.max(size.x, size.y, size.z);
+    const center = activeBounds.getCenter(new Vector3());
+    root.quaternion.identity();
+    root.scale.setScalar(scale);
+    root.position.set(-center.x * scale, -activeBounds.min.y * scale, -center.z * scale);
+    this.printBed.visible = !!bedSize;
+    this.baseGrid.visible = !bedSize;
     let visibleNamed = 0;
     for (const { group, reference, named } of parts) {
-      group.visible = !(hideReferences && reference);
+      group.visible = !((hideReferences || bedSize) && reference);
       if (group.visible && named) ++visibleNamed;
     }
     const spread = exploded && visibleNamed > 1;
-    const scale = root.scale.x;
     const nextBounds = new Box3();
-    const center = new Vector3();
     const direction = new Vector3();
     if (spread) {
+      center.set(0, 0, 0);
       for (const { group, named, bounds } of parts) {
         if (group.visible && named) center.add(bounds.getCenter(direction));
       }
@@ -327,6 +464,11 @@ export class CadViewer {
       nextBounds.min.multiplyScalar(scale).add(root.position);
       nextBounds.max.multiplyScalar(scale).add(root.position);
       this.previewBounds.union(nextBounds);
+    }
+    if (bedSize) {
+      const half = bedWidth / 2;
+      this.previewBounds.expandByPoint(center.set(-half, 0, -half));
+      this.previewBounds.expandByPoint(center.set(half, 0, half));
     }
   }
 }

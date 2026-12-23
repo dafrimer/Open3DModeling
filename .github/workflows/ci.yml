@@ -31,6 +31,13 @@ jobs:
       - run: python -m pytest -q tests/test_studio.py
       - run: npm ci && npm run build
         working-directory: web
+      - name: Test studio modes in Chromium
+        run: |
+          npm --prefix web exec -- playwright install --with-deps chromium
+          OPEN3D_DATA="$(mktemp -d)" python -m uvicorn app.server:app --port 8000 &
+          trap 'kill "$!"' EXIT
+          curl -fsS --retry 20 --retry-connrefused --retry-max-time 30 --retry-delay 1 http://127.0.0.1:8000/healthz
+          npm --prefix web run test:browser
       - run: helm lint --strict charts/cad-studio -f deploy/studio.values.yaml --set-string image.ref=open3dmodeling:check
 
   image:

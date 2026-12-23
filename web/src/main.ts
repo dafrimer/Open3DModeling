@@ -36,6 +36,14 @@ const resizeStatus = element('parameter-status');
 const resizeError = element('parameter-error');
 const retryResize = element<HTMLButtonElement>('retry-parameters');
 const previewControls = element<HTMLFieldSetElement>('preview-controls');
+const fitControls = element<HTMLFieldSetElement>('fit-controls');
+const physicsToggle = element<HTMLButtonElement>('physics-toggle');
+const physicsReset = element<HTMLButtonElement>('physics-reset');
+const physicsStatus = element('physics-status');
+const physicsError = element('physics-error');
+const bedSize = element<HTMLSelectElement>('bed-size');
+const workspace = element('workspace');
+const compactLayout = window.matchMedia('(max-width: 780px)');
 const section = element<HTMLInputElement>('section-slider');
 const explode = element<HTMLInputElement>('explode-toggle');
 const references = element<HTMLInputElement>('references-toggle');
@@ -55,6 +63,7 @@ let previewVersion = 0;
 let previewState: 'empty' | 'loading' | 'ready' | 'error' = 'empty';
 type Mode = 'editor' | 'try' | 'build';
 let mode: Mode = 'editor';
+let physicsState: 'off' | 'loading' | 'running' = 'off';
 const drafts = new Map<string, number>();
 let resizeVersion = 0;
 let resizeTimer: number | undefined;
@@ -73,8 +82,11 @@ function setAvailability(): void {
   retryResize.disabled = promptBusy;
   const cameraEnabled = !!viewer && previewState !== 'empty' && previewState !== 'error';
   for (const button of cameraButtons) button.disabled = !cameraEnabled;
+  previewControls.hidden = !design;
   previewControls.disabled = previewState !== 'ready';
-  explode.disabled = (design?.parts.length ?? 0) < 2;
+  element('try-empty').hidden = !!design;
+  fitControls.disabled = physicsState !== 'off';
+  explode.disabled = (design?.parts.length ?? 0) < 2 || references.checked;
   references.disabled = !design?.parts.some((part) => part.reference);
 }
 
@@ -101,19 +113,27 @@ function setPreviewState(state: typeof previewState, label: string, error = ''):
 }
 
 function setPreviewOptions(): void {
+  const fitPreview = mode === 'try' && physicsState === 'off';
   const height = section.valueAsNumber;
   const description = height === 100 ? 'Full model' : `${height}% height`;
   element<HTMLOutputElement>('section-value').value = description;
   section.setAttribute('aria-valuetext', description);
   viewer?.setOptions({
-    section: mode === 'try' ? height : 100,
-    exploded: mode === 'try' && explode.checked && !explode.disabled,
-    hideReferences: mode === 'try' && references.checked && !references.disabled,
+    section: fitPreview ? height : 100,
+    exploded: fitPreview && explode.checked && !explode.disabled,
+    hideReferences: mode === 'try' && (!fitPreview || (references.checked && !references.disabled)),
+    bedSize: mode === 'build' ? Number(bedSize.value) : 0,
   });
 }
 
+function revealWorkspace(): void {
+  if (compactLayout.matches) workspace.scrollIntoView({ block: 'start' });
+}
+
 function selectMode(tab: HTMLButtonElement): void {
-  mode = tab.dataset.mode as Mode;
+  const next = tab.dataset.mode as Mode;
+  if (mode === 'try' && next !== 'try') stopPhysics();
+  mode = next;
   for (const item of tabs) {
     const selected = tab === item;
     item.setAttribute('aria-selected', String(selected));
@@ -121,6 +141,7 @@ function selectMode(tab: HTMLButtonElement): void {
     element(`${item.dataset.mode}-panel`).hidden = !selected;
   }
   setPreviewOptions();
+  revealWorkspace();
 }
 
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -138,12 +159,62 @@ for (const tab of tabs) {
     }
     event.preventDefault();
     selectMode(tabs[next]);
-    tabs[next].focus();
+    tabs[next].focus({ preventScroll: true });
   });
 }
 section.addEventListener('input', setPreviewOptions);
 explode.addEventListener('change', setPreviewOptions);
-references.addEventListener('change', setPreviewOptions);
+references.addEventListener('change', () => {
+  setAvailability();
+  setPreviewOptions();
+});
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-generate-design]')) {
+  button.addEventListener('click', () => prompt.focus());
+}
+
+function updatePhysicsControls(state: typeof physicsState): void {
+  physicsState = state;
+  physicsToggle.textContent = state === 'off' ? 'Drop test' : state === 'loading' ? 'Cancel drop' : 'Stop drop test';
+  physicsToggle.setAttribute('aria-pressed', String(state !== 'off'));
+  physicsReset.hidden = state !== 'running';
+  message(physicsStatus, state === 'off' ? '' : state === 'loading' ? 'Preparing rigid-body preview…' : 'Drag the part, then release it.');
+  element('physics-note').hidden = state !== 'running';
+  setAvailability();
+  setPreviewOptions();
+}
+
+function stopPhysics(): void {
+  if (physicsState === 'off') return;
+  viewer?.stopPhysics();
+  updatePhysicsControls('off');
+  viewer?.reset();
+}
+
+function physicsFailed(detail: string): void {
+  stopPhysics();
+  message(physicsError, `Drop test unavailable: ${detail}`);
+}
+
+function runPhysics(): void {
+  if (!viewer || previewState !== 'ready') return;
+  message(physicsError, '');
+  updatePhysicsControls('loading');
+  try {
+    viewer.startPhysics(
+      () => updatePhysicsControls('running'),
+      (moving) => message(physicsStatus, moving ? 'Drag the part, then release it.' : 'Part at rest. Drag it to drop it again.'),
+      physicsFailed,
+    );
+  } catch (error) {
+    physicsFailed(errorText(error));
+  }
+}
+
+physicsToggle.addEventListener('click', () => {
+  if (physicsState === 'off') runPhysics();
+  else stopPhysics();
+});
+physicsReset.addEventListener('click', runPhysics);
 cameraButtons[0].addEventListener('click', () => viewer?.reset());
 cameraButtons[1].addEventListener('click', () => viewer?.zoom(1.23));
 cameraButtons[2].addEventListener('click', () => viewer?.zoom(1 / 1.23));
@@ -229,9 +300,24 @@ const exportFormats = [
   ['3mf', '3MF', 'Print mesh'],
 ] as const;
 
+function renderBedFit(): void {
+  if (!design) return;
+  const size = Number(bedSize.value);
+  const fits = design.dimensions[0] <= size && design.dimensions[1] <= size;
+  const fit = element('bed-fit');
+  fit.dataset.fits = String(fits);
+  fit.textContent = fits ? 'Fits this bed in the shown orientation.' : 'Footprint exceeds this bed in the shown orientation.';
+}
+
+bedSize.addEventListener('change', () => {
+  renderBedFit();
+  setPreviewOptions();
+});
+
 function renderExports(record: Design): void {
   element('exports-empty').hidden = true;
   element('exports').hidden = false;
+  renderBedFit();
   element('model-dimensions').replaceChildren(...record.dimensions.map((value, index) => {
     const item = document.createElement('div');
     const axis = document.createElement('dt');
@@ -261,6 +347,7 @@ function renderExports(record: Design): void {
 }
 
 async function showPreview(record: Design, reset: boolean): Promise<void> {
+  stopPhysics();
   const version = ++previewVersion;
   if (!viewer) {
     setPreviewState('error', 'Preview unavailable', viewerUnavailable);
@@ -371,6 +458,7 @@ form.addEventListener('submit', async (event) => {
     showDesign(record, !previous || previous.kind !== record.kind);
     appendMessage('assistant', record.summary, record.name);
     prompt.value = '';
+    revealWorkspace();
   } catch (error) {
     userMessage.remove();
     chat.hidden = !chat.childElementCount;
@@ -421,6 +509,7 @@ async function restoreRevision(revision: string): Promise<void> {
     const record = await api.get(revision);
     showDesign(record, true);
     appendMessage('assistant', record.summary, record.name);
+    revealWorkspace();
   } catch (error) {
     message(element('design-error'), errorText(error));
     setPreviewState('empty', 'No model');

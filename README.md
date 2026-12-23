@@ -12,7 +12,7 @@ Enter a prompt or pick a built-in example:
 | `Make a cable clip for an 8 mm cable` | Open ring, mounting screw hole, and an 8 mm reference cable. |
 | `Make a 40 mm wide right-angle mounting bracket` | Four through holes, two per leg. |
 
-**Editor**: orbit and inspect the model; change dimensions with the sliders or send a follow-up such as `set board thickness to 15.9 mm`. **Try it**: section the model or separate and hide fit references to inspect clearances. **Build it**: download STEP, STL, and 3MF. Fit references are shown in the viewer only and are excluded from print exports. No stress, load, or material certification is performed. Verify fit and suitability on a physical test piece before use.
+**Editor**: orbit and inspect the model; change dimensions with the sliders or send a follow-up such as `set board thickness to 15.9 mm`. **Try it**: section the model, separate and hide fit references, or drag and drop the part in a rigid-body preview. The drop uses an approximate collision shape and does not test flex, loads, or material strength. **Build it**: preview the part against a print bed, check the footprint, and download STEP, STL, or 3MF. The exports exclude fit references; set the actual printer and slicing options in your slicer. Verify fit and suitability on a physical test piece before use.
 
 The prototype recognizes the three part families above and runs without any model subscription or API key. It is not a general-purpose LLM or Python execution service. To use it from an assistant, connect its MCP client; no particular provider or model is required. Prompts and MCP calls use the same validated dimensions and immutable revision store. New families belong in `app/designs.py` and `app/geometry.py`.
 
