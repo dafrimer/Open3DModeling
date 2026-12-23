@@ -29,9 +29,18 @@ docker run --rm -p 127.0.0.1:8000:8000 -v open3d-data:/data open3dmodeling:local
 
 Open <http://127.0.0.1:8000>. The named volume preserves model revisions across restarts. The image runs the UI and backend together; neither a CDN nor an external inference service is required. The published GitHub Actions image targets `linux/amd64`.
 
-### Enable an AI model for browser prompts
+### Configure browser models
 
-Give the server a dedicated `OPENROUTER_API_KEY`. For Docker, pass `-e OPENROUTER_API_KEY` from the environment, or supply it through your container secret manager. The default [OpenRouter model](https://openrouter.ai/anthropic/claude-sonnet-5.6) is `anthropic/claude-sonnet-5.6`; set `OPEN3D_PROMPT_MODEL` to use another model that [supports structured output](https://openrouter.ai/docs/guides/features/structured-outputs), such as the lower-cost `anthropic/claude-haiku-5.5`.
+Give the server a dedicated `OPENROUTER_API_KEY`. For Docker, pass `-e OPENROUTER_API_KEY` from the environment, or supply it through your container secret manager. Without a key, the browser shows **Built-in prompts only**. Starter geometry, manual physics, and `build_cad_plan` over MCP still work.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `OPEN3D_DESIGN_MODEL` | Default for the **CAD designer** (free-form prompts and revisions). |
+| `OPEN3D_SANDBOX_MODEL` | Default for the **fit planner** (**Generate test scene** in Try it). |
+| `OPEN3D_PROMPT_MODEL` | Shared fallback for any unset role. Defaults to `anthropic/claude-sonnet-5.6`. |
+| `OPEN3D_ALLOWED_MODELS` | Comma-separated additional OpenRouter model IDs to offer in both pickers. The two role defaults are also allowed. |
+
+Use [OpenRouter models that support structured output](https://openrouter.ai/docs/guides/features/structured-outputs). For example, set `OPEN3D_DESIGN_MODEL=anthropic/claude-sonnet-5.6` and `OPEN3D_SANDBOX_MODEL=anthropic/claude-haiku-5.5` to use the cheaper model for test setups. Choosing **Deployment default** leaves the role under server configuration. The browser never receives the API key and cannot request arbitrary models.
 
 When enabled, free-form prompts and the design being revised are sent to OpenRouter and its selected provider. **Generate test scene** makes a separate request only when you click it, sending the current design and an optional test goal. Starter buttons, dimension sliders, and the manual sandbox still work locally. For a first custom prompt, try `Make a 72 × 26 × 30 mm holder with three 12 mm vertical blind holes, leaving a 3 mm floor`. The app asks for clarification or reports an error instead of silently substituting a starter part.
 
@@ -48,7 +57,7 @@ Use a digest or a commit tag instead of `:main` for reproducible deployments. Yo
 
 For shared use, point your **existing authenticated reverse proxy** at `cad-studio.cad.svc:8000`. Nothing is exposed publicly by the chart. The API and MCP trust authorized proxy users and do not provide per-user isolation; do not expose them to the public internet unauthenticated. The bundled values run one replica with an artifact PVC. Set `persistence.existingClaim` to preserve data independently of the release. Storage defaults to a maximum of 1,024 revisions (`OPEN3D_MAX_REVISIONS`); archive old revision directories during maintenance if you reach this limit.
 
-Before enabling paid inference, put both the UI and `/mcp` behind authentication. Use a dedicated spend-capped key in a Kubernetes Secret and allow DNS and HTTPS egress to `openrouter.ai` through your cluster's egress policy. Reference the Secret rather than placing its value in Helm values:
+Before enabling paid inference, put both the UI and `/mcp` behind authentication. Use a dedicated spend-capped key in a Kubernetes Secret and allow DNS and HTTPS egress to `openrouter.ai` through your cluster's egress policy. If you use Bitwarden and External Secrets Operator, sync a CAD-specific Bitwarden item to a Secret in the release namespace. Reference that Secret rather than placing the key in Helm values:
 
 ```yaml
 # Additional chart values. The named Secret must already exist in the release namespace.
@@ -58,13 +67,17 @@ env:
       secretKeyRef:
         name: open3dmodeling-llm
         key: api-key
+  - name: OPEN3D_DESIGN_MODEL
+    value: anthropic/claude-sonnet-5.6
+  - name: OPEN3D_SANDBOX_MODEL
+    value: anthropic/claude-haiku-5.5
 ```
 
 ## Agent and developer interfaces
 
 - **MCP**: Streamable HTTP at `/mcp`; `list_examples`, `generate_model(prompt, revision?)`, `update_parameters(revision, parameters)`, and `build_cad_plan(plan)`. The last tool lets a connected assistant create custom CAD with its own configured model without a studio API key. Open the result in the viewer at `/?revision=<revision>` on the same host.
 - **OpenCode client:** Run `opencode mcp add open3dmodeling --url http://127.0.0.1:8000/mcp` from its project (replace the base URL with your studio's URL). `opencode mcp list` should show it connected. Ask OpenCode to use `build_cad_plan` and return a viewer link. Use its normal MCP authentication setup if the proxy requires it.
-- **REST**: `/docs` for OpenAPI; `/api/examples`, `/api/prompt-engine`, `/api/design`, `/api/plan`, and immutable revision URLs for downloads. `POST /api/design/{revision}/sandbox` generates a test scene with the configured model without saving or modifying the design. Dimensions use millimeters; GLB uses glTF meters.
+- **REST**: `/docs` for OpenAPI; `GET /api/models` lists the deployment's approved models and role defaults (filter by model publisher, e.g. `?provider=anthropic`). `POST /api/design` and `POST /api/design/{revision}/sandbox` accept an optional approved `model` to override that role's default. Sandbox generation does not save or modify the design. Dimensions use millimeters; GLB uses glTF meters.
 - **Development**: Python 3.12, `libgl1`, `libglib2.0-0` (or its t64 equivalent), and Node.js 22. Install with `pip install -r requirements.txt` and `npm ci --prefix web`, then run `npm run build --prefix web` and `uvicorn app.server:app`. No running Kubernetes is required.
 - **Checks**: `pip install pytest==8.4.2` and `python -m pytest -q tests/test_studio.py`; `npm run build --prefix web`; `helm lint --strict charts/cad-studio -f deploy/studio.values.yaml --set-string image.ref=open3dmodeling:local`. To exercise a built image, run `IMAGE=open3dmodeling:local bash tests/container-smoke.sh`.
 

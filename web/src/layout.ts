@@ -48,6 +48,10 @@ export const layout = `
               <button id="submit-prompt" class="submit-button" type="submit"><span id="submit-label">Generate</span>${icon('<path d="M4 12h15m-6-6 6 6-6 6"/>', 16)}</button>
             </div>
           </div>
+          <div id="design-model-field" class="model-picker" hidden>
+            <label for="design-model">CAD model</label>
+            <select id="design-model" disabled></select>
+          </div>
           <p id="design-error" class="inline-error" role="alert" hidden></p>
         </form>
       </div>
@@ -122,9 +126,14 @@ export const layout = `
               <p id="peg-result" class="control-note" role="status" hidden></p>
               <div id="sandbox-ai" class="preview-controls" hidden>
                 <label class="bed-size">Test goal (optional) <input id="sandbox-goal" maxlength="240" placeholder="Check whether a pen fits" /></label>
+                <div class="model-picker">
+                  <label for="sandbox-model">Fit planner model</label>
+                  <select id="sandbox-model" disabled></select>
+                </div>
                 <button type="button" class="action-button" id="sandbox-generate">Generate test scene</button>
-                <p class="control-note">This sends the design and goal to the configured OpenRouter model. Collisions run locally.</p>
+                <p class="control-note">This sends the design and goal through OpenRouter. Collisions run locally.</p>
               </div>
+              <p id="sandbox-model-status" class="control-note" role="status" hidden>Checking whether model-generated tests are configured…</p>
               <div id="sandbox-suggestion" class="preview-controls" hidden>
                 <h3 id="sandbox-title"></h3>
                 <p id="sandbox-instructions" class="control-note"></p>

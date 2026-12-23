@@ -3,6 +3,14 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 
 const base = process.env.STUDIO_URL ?? 'http://127.0.0.1:8000';
+const catalog = {
+  backend: 'openrouter',
+  models: [
+    { id: 'anthropic/claude-sonnet-4.5', provider: 'anthropic' },
+    { id: 'openai/gpt-5-mini', provider: 'openai' },
+  ],
+  defaults: { design: 'anthropic/claude-sonnet-4.5', sandbox: 'openai/gpt-5-mini' },
+};
 
 async function usingBrowser(options, run) {
   const browser = await chromium.launch({
@@ -18,6 +26,7 @@ async function usingBrowser(options, run) {
     page.setDefaultTimeout(7500);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    if (options.models) await page.route('**/api/models', (route) => route.fulfill({ json: options.models }));
     await page.goto(base);
     await run(page);
     assert.deepEqual(errors, []);
@@ -26,12 +35,15 @@ async function usingBrowser(options, run) {
   }
 }
 
-async function generate(page, text) {
+const isDesignPost = (request) => request.url().endsWith('/api/design') && request.method() === 'POST';
+
+async function generate(page, text, action = 'Generate') {
   await page.getByLabel('Design prompt').fill(text);
-  const response = page.waitForResponse((response) => response.url().endsWith('/api/design') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+  const response = page.waitForResponse((response) => isDesignPost(response.request()));
+  await page.getByRole('button', { name: action, exact: true }).click();
   const result = await response;
   assert.equal(result.status(), 201, await result.text());
+  return result;
 }
 
 async function nextPaint(page) {
@@ -76,7 +88,12 @@ test('mobile tabs reveal empty instructions and the finished workflow', async ()
     await goToPrompt.tap();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'prompt');
     await page.getByText('Built-in prompts only.', { exact: false }).waitFor();
-    await page.getByRole('button', { name: 'Drywall patch clip', exact: true }).tap();
+    assert(!(await page.getByLabel('CAD model', { exact: true }).isVisible()));
+    const [starter] = await Promise.all([
+      page.waitForRequest(isDesignPost),
+      page.getByRole('button', { name: 'Drywall patch clip', exact: true }).tap(),
+    ]);
+    assert(!Object.hasOwn(starter.postDataJSON(), 'model'));
     await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
     assert(await isOnScreen(page.getByLabel('Print bed size')));
     await tryTab.tap();
@@ -89,6 +106,34 @@ test('mobile tabs reveal empty instructions and the finished workflow', async ()
     await nextPaint(page);
     assert(await isOnScreen(page.getByRole('link', { name: 'Download STEP' })));
     await download(page, '3MF', 'drywall-clip.3mf');
+  });
+});
+
+test('CAD model overrides survive reload, but defaults and starter parts omit the model', async () => {
+  await usingBrowser({ models: catalog }, async (page) => {
+    const cad = page.getByLabel('CAD model', { exact: true });
+    await cad.waitFor();
+    assert.equal(await cad.locator('option:checked').textContent(), `Deployment default — ${catalog.defaults.design}`);
+    const prompt = 'build a drywall patch clip';
+    const initial = await generate(page, prompt);
+    assert.deepEqual(initial.request().postDataJSON(), { prompt });
+    const record = await initial.json();
+    await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
+    await cad.selectOption(catalog.defaults.sandbox);
+    await page.reload();
+    await cad.waitFor();
+    assert.equal(await cad.inputValue(), catalog.defaults.sandbox);
+    await page.route('**/api/design', (route) => route.fulfill({ status: 201, json: record }));
+    const revision = await generate(page, prompt, 'Revise');
+    assert.deepEqual(revision.request().postDataJSON(), { prompt, revision: record.revision, model: catalog.defaults.sandbox });
+    await page.getByRole('button', { name: 'Revise', exact: true }).waitFor();
+    const [starter] = await Promise.all([
+      page.waitForResponse((response) => isDesignPost(response.request())),
+      page.getByRole('button', { name: 'Drywall patch clip', exact: true }).click(),
+    ]);
+    const starterBody = starter.request().postDataJSON();
+    assert(!Object.hasOwn(starterBody, 'model'));
+    assert(!Object.hasOwn(starterBody, 'revision'));
   });
 });
 
@@ -204,6 +249,9 @@ async function makeOrganizer(page) {
 test('sandbox tests pen fit in the concave mesh without changing the saved CAD', async () => {
   await usingBrowser({}, async (page) => {
     const record = await makeOrganizer(page);
+    await page.getByText('Built-in tests only.', { exact: false }).waitFor();
+    assert(!(await page.getByLabel('Fit planner model', { exact: true }).isVisible()));
+    assert(!(await page.getByRole('button', { name: 'Generate test scene' }).isVisible()));
     const target = page.getByLabel('Hole target');
     const diameter = page.getByLabel('Peg diameter (mm)');
     const drop = page.getByRole('button', { name: 'Drop test peg' });
@@ -230,12 +278,10 @@ test('sandbox tests pen fit in the concave mesh without changing the saved CAD',
 });
 
 test('a requested model scene adds test objects to the same physics sandbox', async () => {
-  await usingBrowser({}, async (page) => {
-    await page.route('**/api/prompt-engine', (route) => route.fulfill({ json: { provider: 'openrouter', model: 'test-model' } }));
-    let calls = 0;
+  await usingBrowser({ models: catalog }, async (page) => {
+    const requests = [];
     await page.route('**/api/design/*/sandbox', (route) => {
-      calls++;
-      assert.deepEqual(route.request().postDataJSON(), { goal: 'Try a pen and a small eraser' });
+      requests.push(route.request().postDataJSON());
       return route.fulfill({ json: {
         title: 'Pen and eraser fit', instructions: 'Drop the peg into the left well and the box into the tray.',
         props: [{ shape: 'peg', position: [20 / 96, 0.2], size: [11, 11, 48] },
@@ -243,17 +289,29 @@ test('a requested model scene adds test objects to the same physics sandbox', as
       } });
     });
     await makeOrganizer(page);
-    assert.equal(calls, 0, 'opening the sandbox must not make a paid call');
+    const fitModel = page.getByLabel('Fit planner model', { exact: true });
+    await fitModel.waitFor();
+    assert.equal(requests.length, 0, 'opening the sandbox must not make a paid call');
+    assert.equal(await fitModel.locator('option:checked').textContent(), `Deployment default — ${catalog.defaults.sandbox}`);
+    await page.getByLabel('CAD model', { exact: true }).selectOption(catalog.defaults.sandbox);
+    await fitModel.selectOption(catalog.defaults.design);
     const canvas = page.locator('#viewport canvas');
     await nextPaint(page);
     const empty = await previewImage(canvas);
-    await page.getByLabel('Test goal (optional)', { exact: true }).fill('Try a pen and a small eraser');
-    await page.getByRole('button', { name: 'Generate test scene' }).click();
+    const goal = 'Try a pen and a small eraser';
+    await page.getByLabel('Test goal (optional)', { exact: true }).fill(goal);
+    const generateScene = page.getByRole('button', { name: 'Generate test scene' });
+    await generateScene.click();
     await page.getByRole('heading', { name: 'Pen and eraser fit' }).waitFor();
     await page.getByText('At rest. Drag an object to move it again.', { exact: true }).waitFor();
     await nextPaint(page);
     assert(!(await previewImage(canvas)).equals(empty), 'the planned props must render in the live scene');
-    assert.equal(calls, 1);
+    await fitModel.selectOption('');
+    await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith('/sandbox') && response.request().method() === 'POST'),
+      generateScene.click(),
+    ]);
+    assert.deepEqual(requests, [{ goal, model: catalog.defaults.design }, { goal }]);
   });
 });
 

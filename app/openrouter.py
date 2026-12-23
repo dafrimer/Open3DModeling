@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from typing import Annotated, Literal, TypeVar
 
 import httpx
@@ -16,6 +17,7 @@ from .sandbox import SCENE_INSTRUCTIONS, SandboxScene
 LOG = logging.getLogger(__name__)
 URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "anthropic/claude-sonnet-5.6"
+MODEL_ID = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?")
 
 
 class Change(StrictModel):
@@ -84,13 +86,27 @@ Available recipes (all dimensions in mm):
 
 
 class OpenRouter:
-    def __init__(self, key: str, model: str, *, transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(
+        self, key: str, model: str, *, sandbox_model: str | None = None, allowed_models: tuple[str, ...] = (),
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
         self.model = model
+        self.sandbox_model = model if sandbox_model is None else sandbox_model
+        self.models = tuple(dict.fromkeys((self.model, self.sandbox_model, *allowed_models)))
+        if any(not MODEL_ID.fullmatch(item) or (key and key in item) for item in self.models):
+            raise ValueError("Invalid OpenRouter model configuration. Set model IDs in publisher/model format.")
         self._key = key
         self._transport = transport
         self._lock = asyncio.Lock()
 
-    async def propose(self, prompt: str, parent: dict | None) -> Proposal:
+    def _select_model(self, requested: str | None, default: str) -> str:
+        if requested is None:
+            return default
+        if requested not in self.models:
+            raise HTTPException(422, "This model is not available in the studio. Choose a listed model.")
+        return requested
+
+    async def propose(self, prompt: str, parent: dict | None, *, model: str | None = None) -> Proposal:
         current = None if parent is None else {
             "kind": parent["kind"],
             "parameters_mm": {p["key"]: p["value"] for p in parent["parameters"]},
@@ -98,10 +114,10 @@ class OpenRouter:
         }
         return await self._complete(
             Proposal, SCHEMA, "cad_proposal", INSTRUCTIONS, {"request": prompt, "current_design": current},
-            max_tokens=2400, invalid="CAD plan",
+            model=self._select_model(model, self.model), max_tokens=2400, invalid="CAD plan",
         )
 
-    async def sandbox(self, goal: str, design: dict) -> SandboxScene:
+    async def sandbox(self, goal: str, design: dict, *, model: str | None = None) -> SandboxScene:
         setup = await self._complete(
             SandboxScene, SCENE_SCHEMA, "sandbox_scene", SCENE_INSTRUCTIONS,
             {"goal": goal, "design": {
@@ -112,14 +128,15 @@ class OpenRouter:
                 "parameters_mm": {p["key"]: p["value"] for p in design["parameters"]},
                 "plan": design.get("plan"),
                 "guided_fit": design.get("scene"),
-            }}, max_tokens=1200, invalid="test scene",
+            }}, model=self._select_model(model, self.sandbox_model), max_tokens=1200, invalid="test scene",
         )
         if any(max(prop.size) > max(design["dimensions"]) for prop in setup.props):
             raise HTTPException(502, "The model proposed a test object larger than the design. Ask for smaller test objects.")
         return setup
 
     async def _complete(
-        self, output: type[Output], schema: dict, name: str, instructions: str, request: dict, *, max_tokens: int, invalid: str,
+        self, output: type[Output], schema: dict, name: str, instructions: str, request: dict, *,
+        model: str, max_tokens: int, invalid: str,
     ) -> Output:
         if self._lock.locked():
             raise HTTPException(429, "The prompt model is busy. Try again when it finishes.", headers={"Retry-After": "2"})
@@ -127,7 +144,7 @@ class OpenRouter:
             try:
                 async with httpx.AsyncClient(timeout=30, transport=self._transport) as http:
                     response = await http.post(URL, headers={"Authorization": f"Bearer {self._key}"}, json={
-                        "model": self.model,
+                        "model": model,
                         "max_tokens": max_tokens,
                         "provider": {"require_parameters": True},
                         "messages": [
