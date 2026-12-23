@@ -8,7 +8,7 @@ from typing import Annotated, Literal, TypeVar
 
 import httpx
 from fastapi import HTTPException
-from pydantic import Field, FiniteFloat, model_validator
+from pydantic import Field, FiniteFloat, ValidationError, model_validator
 
 from .designs import DESIGNS
 from .plans import Plan, StrictModel
@@ -17,6 +17,8 @@ from .sandbox import SCENE_INSTRUCTIONS, SandboxScene
 LOG = logging.getLogger(__name__)
 URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "anthropic/claude-sonnet-5.6"
+# The completion limit includes provider reasoning, not just the visible JSON.
+COMPLETION_TOKENS = 2400
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?")
 
 
@@ -114,7 +116,7 @@ class OpenRouter:
         }
         return await self._complete(
             Proposal, SCHEMA, "cad_proposal", INSTRUCTIONS, {"request": prompt, "current_design": current},
-            model=self._select_model(model, self.model), max_tokens=2400, invalid="CAD plan",
+            model=self._select_model(model, self.model), invalid="CAD plan",
         )
 
     async def sandbox(self, goal: str, design: dict, *, model: str | None = None) -> SandboxScene:
@@ -128,7 +130,7 @@ class OpenRouter:
                 "parameters_mm": {p["key"]: p["value"] for p in design["parameters"]},
                 "plan": design.get("plan"),
                 "guided_fit": design.get("scene"),
-            }}, model=self._select_model(model, self.sandbox_model), max_tokens=1200, invalid="test scene",
+            }}, model=self._select_model(model, self.sandbox_model), invalid="test scene",
         )
         if any(max(prop.size) > max(design["dimensions"]) for prop in setup.props):
             raise HTTPException(502, "The model proposed a test object larger than the design. Ask for smaller test objects.")
@@ -136,7 +138,7 @@ class OpenRouter:
 
     async def _complete(
         self, output: type[Output], schema: dict, name: str, instructions: str, request: dict, *,
-        model: str, max_tokens: int, invalid: str,
+        model: str, invalid: str,
     ) -> Output:
         if self._lock.locked():
             raise HTTPException(429, "The prompt model is busy. Try again when it finishes.", headers={"Retry-After": "2"})
@@ -145,7 +147,7 @@ class OpenRouter:
                 async with httpx.AsyncClient(timeout=30, transport=self._transport) as http:
                     response = await http.post(URL, headers={"Authorization": f"Bearer {self._key}"}, json={
                         "model": model,
-                        "max_tokens": max_tokens,
+                        "max_tokens": COMPLETION_TOKENS,
                         "provider": {"require_parameters": True},
                         "messages": [
                             {"role": "system", "content": instructions},
@@ -168,10 +170,24 @@ class OpenRouter:
                 raise HTTPException(502, "OpenRouter could not complete the request. Try again.") from error
             except httpx.RequestError as error:
                 raise HTTPException(502, "The studio could not reach OpenRouter. Ask the administrator to check outbound connectivity.") from error
+        invalid_message = f"The prompt model did not return a valid {invalid}. Try a simpler request."
         try:
             choice = response.json()["choices"][0]
-            if choice["finish_reason"] != "stop" or not isinstance(choice["message"]["content"], str):
-                raise ValueError("The provider did not complete the response.")
-            return output.model_validate_json(choice["message"]["content"])
+            finish = choice["finish_reason"]
+            content = choice["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as error:
-            raise HTTPException(502, f"The prompt model did not return a valid {invalid}. Try a simpler request.") from error
+            LOG.warning("OpenRouter %s (%s): missing completion envelope", name, model)
+            raise HTTPException(502, invalid_message) from error
+        if finish == "length":
+            LOG.warning("OpenRouter %s (%s): completion token limit reached", name, model)
+            raise HTTPException(502, f"The prompt model ran out of room for the {invalid}. Try a simpler request.")
+        if finish != "stop" or not isinstance(content, str):
+            LOG.warning("OpenRouter %s (%s): no finished text response", name, model)
+            raise HTTPException(502, invalid_message)
+        try:
+            return output.model_validate_json(content)
+        except ValidationError as error:
+            # Never log submitted geometry, prompts, or provider text.
+            codes = sorted({item["type"] for item in error.errors(include_input=False, include_context=False, include_url=False)})
+            LOG.warning("OpenRouter %s (%s): failed validation (%s)", name, model, ", ".join(codes))
+            raise HTTPException(502, invalid_message) from error

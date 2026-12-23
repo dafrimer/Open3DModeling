@@ -305,7 +305,7 @@ def test_model_selection_respects_the_allowlist_for_both_roles(tmp_path):
                          ("sandbox_scene", sandbox_default), ("sandbox_scene", override)]
 
 
-@pytest.mark.parametrize("variant", ["valid", "invalid_position", "invalid_shape", "too_large", "unexpected_code"])
+@pytest.mark.parametrize("variant", ["valid", "invalid_position", "invalid_shape", "too_large", "unexpected_code", "truncated"])
 def test_openrouter_sandbox_uses_saved_geometry_without_publishing_a_revision(tmp_path, variant):
     prop = {"shape": "peg", "position": [.18, .5], "size": [11, 11, 40]}
     if variant == "invalid_position":
@@ -324,7 +324,9 @@ def test_openrouter_sandbox_uses_saved_geometry_without_publishing_a_revision(tm
         assert payload["response_format"]["json_schema"]["name"] == "sandbox_scene"
         assert "tools" not in payload
         requests.append(json.loads(payload["messages"][-1]["content"]))
-        return Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(expected)}}]})
+        finish = "length" if variant == "truncated" else "stop"
+        content = '{"title":"partial response"' if variant == "truncated" else json.dumps(expected)
+        return Response(200, json={"choices": [{"finish_reason": finish, "message": {"content": content}}]})
 
     planner = OpenRouter("test-key", DEFAULT_MODEL, transport=MockTransport(reply))
     with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
@@ -336,6 +338,9 @@ def test_openrouter_sandbox_uses_saved_geometry_without_publishing_a_revision(tm
         assert requests[0]["design"]["plan"] == pen_holder()
         if variant == "valid":
             assert response.status_code == 200 and response.json() == expected
+        elif variant == "truncated":
+            assert response.status_code == 502 and "ran out of room for the test scene" in response.json()["detail"]
+            assert "partial response" not in response.text
         else:
             assert response.status_code == 502 and "console.log" not in response.text
         assert api.get(url).json() == part
