@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   validate:
-    # The pinned Playwright version supports Ubuntu 24.04, not ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -33,11 +32,15 @@ jobs:
       - run: npm ci && npm run build
         working-directory: web
       - name: Test studio modes in Chromium
+        timeout-minutes: 3
         run: |
-          npm --prefix web exec -- playwright install --with-deps chromium
+          # Use the runner's installed browser so this check does not wait on a second download.
+          CHROMIUM=$(command -v google-chrome)
+          export CHROMIUM
+          "$CHROMIUM" --version
           OPEN3D_DATA="$(mktemp -d)" python -m uvicorn app.server:app --port 8000 &
           trap 'kill "$!"' EXIT
-          curl -fsS --retry 20 --retry-connrefused --retry-max-time 30 --retry-delay 1 http://127.0.0.1:8000/healthz
+          curl -fsS --max-time 3 --retry 20 --retry-connrefused --retry-max-time 30 --retry-delay 1 http://127.0.0.1:8000/healthz
           npm --prefix web run test:browser
       - run: helm lint --strict charts/cad-studio -f deploy/studio.values.yaml --set-string image.ref=open3dmodeling:check
 
