@@ -11,7 +11,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from httpx import ASGITransport, AsyncClient, MockTransport, ReadTimeout, Response
 
 from app.openrouter import DEFAULT_MODEL, OpenRouter
-from app.server import create_app
+from app.server import configured_planner, create_app
 
 
 @pytest.fixture
@@ -96,6 +96,11 @@ def test_revisions_are_immutable_and_accept_follow_ups(api):
 
 def test_rejects_bad_requests_without_publishing_a_revision(api):
     assert api.get("/api/prompt-engine").json() == {"provider": "recipes"}
+    offline = {"backend": "recipes", "models": [], "defaults": {}}
+    assert api.get("/api/models").json() == offline
+    assert api.get("/api/models?provider=openrouter").json() == offline
+    response = api.post("/api/design", json={"prompt": "Build a drywall patch clip", "model": DEFAULT_MODEL})
+    assert response.status_code == 503 and "built-in recipe" in response.json()["detail"]
     for prompt in ["build a mailbox", "build a drywall patch clip, 100 mm wide", "make a cable clip with 1/0 inch cable", "build a cable clip for a 9 mm object"]:
         result = api.post("/api/design", json={"prompt": prompt})
         assert result.status_code == 422, result.text
@@ -182,6 +187,43 @@ def model_output(*, recipe=None, plan=None, clarification=""):
     }]})
 
 
+def test_openrouter_model_configuration(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  test-key  ")
+    for name in ("OPEN3D_PROMPT_MODEL", "OPEN3D_DESIGN_MODEL", "OPEN3D_SANDBOX_MODEL", "OPEN3D_ALLOWED_MODELS"):
+        monkeypatch.delenv(name, raising=False)
+    planner = configured_planner()
+    assert planner.model == planner.sandbox_model == DEFAULT_MODEL
+
+    monkeypatch.setenv("OPEN3D_PROMPT_MODEL", " openai/legacy ")
+    monkeypatch.setenv("OPEN3D_DESIGN_MODEL", "anthropic/designer")
+    monkeypatch.setenv("OPEN3D_ALLOWED_MODELS", " google/alternate:free, anthropic/designer, , openai/legacy ")
+    planner = configured_planner()
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        model_list = [
+            {"id": "anthropic/designer", "provider": "anthropic"},
+            {"id": "openai/legacy", "provider": "openai"},
+            {"id": "google/alternate:free", "provider": "google"},
+        ]
+        catalog = {"backend": "openrouter", "models": model_list,
+                   "defaults": {"design": "anthropic/designer", "sandbox": "openai/legacy"}}
+        assert api.get("/api/models").json() == catalog
+        assert api.get("/api/models?provider=openrouter").json() == catalog
+        assert api.get("/api/models?provider=anthropic").json() == {**catalog, "models": model_list[:1]}
+        assert api.get("/api/models?provider=unknown").json() == {**catalog, "models": []}
+
+    monkeypatch.setenv("OPEN3D_SANDBOX_MODEL", "openai/fit")
+    assert configured_planner().sandbox_model == "openai/fit"
+    monkeypatch.setenv("OPEN3D_ALLOWED_MODELS", "google/test-key")
+    with pytest.raises(ValueError, match="Invalid OpenRouter model configuration") as error:
+        configured_planner()
+    assert "test-key" not in str(error.value)
+    monkeypatch.setenv("OPEN3D_ALLOWED_MODELS", "missing-publisher")
+    with pytest.raises(ValueError, match="Invalid OpenRouter model configuration"):
+        configured_planner()
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert configured_planner() is None
+
+
 def test_openrouter_builds_novel_parts_and_revises_them(tmp_path):
     requests = []
 
@@ -219,8 +261,48 @@ def test_openrouter_builds_novel_parts_and_revises_them(tmp_path):
 
 def test_sandbox_without_provider_stays_manual(api):
     part = api.post("/api/plan", json=pen_holder()).json()
-    response = api.post(f'/api/design/{part["revision"]}/sandbox', json={})
-    assert response.status_code == 503 and "manually" in response.json()["detail"]
+    for payload in ({}, {"model": DEFAULT_MODEL}):
+        response = api.post(f'/api/design/{part["revision"]}/sandbox', json=payload)
+        assert response.status_code == 503 and "manually" in response.json()["detail"]
+
+
+def test_model_selection_respects_the_allowlist_for_both_roles(tmp_path):
+    calls = []
+    sandbox_default = "google/fit"
+    override = "openai/alternative"
+    scene = {"title": "Fit", "instructions": "Try the peg.", "props": [
+        {"shape": "peg", "position": [.5, .5], "size": [2, 2, 4]},
+    ]}
+
+    def reply(request):
+        body = json.loads(request.content)
+        stage = body["response_format"]["json_schema"]["name"]
+        calls.append((stage, body["model"]))
+        if stage == "cad_proposal":
+            return model_output(clarification="What size should it be?")
+        return Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(scene)}}]})
+
+    planner = OpenRouter("test-key", DEFAULT_MODEL, sandbox_model=sandbox_default,
+                         allowed_models=(override,), transport=MockTransport(reply))
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        starter = "Build a drywall patch clip"
+        part = make(api, starter)
+        sandbox = f'/api/design/{part["revision"]}/sandbox'
+        for path, payload in (("/api/design", {"prompt": starter}), (sandbox, {})):
+            blocked = api.post(path, json={**payload, "model": "openai/unauthorized"})
+            assert blocked.status_code == 422 and "Choose a listed model" in blocked.json()["detail"]
+            assert "openai/unauthorized" not in blocked.text
+        assert not calls
+
+        design = api.post("/api/design", json={"prompt": "Make me a holder for three pens"})
+        assert design.status_code == 422 and "What size" in design.json()["detail"]
+        design = api.post("/api/design", json={"prompt": starter, "model": override})
+        assert design.status_code == 422 and "What size" in design.json()["detail"]
+        for payload in ({}, {"model": override}):
+            response = api.post(sandbox, json=payload)
+            assert response.status_code == 200 and response.json() == scene
+        assert calls == [("cad_proposal", DEFAULT_MODEL), ("cad_proposal", override),
+                         ("sandbox_scene", sandbox_default), ("sandbox_scene", override)]
 
 
 @pytest.mark.parametrize("variant", ["valid", "invalid_position", "invalid_shape", "too_large", "unexpected_code"])

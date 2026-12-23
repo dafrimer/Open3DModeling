@@ -12,6 +12,7 @@ Millimeters = Annotated[float, Field(ge=.2, le=300)]
 
 class SandboxGoal(StrictModel):
     goal: Annotated[str, StringConstraints(max_length=240)] = ""
+    model: str | None = None
 
 
 class SandboxProp(StrictModel):

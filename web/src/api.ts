@@ -60,6 +60,15 @@ export interface SandboxScene {
   props: SandboxProp[];
 }
 
+export interface ModelChoice {
+  id: string;
+  provider: string;
+}
+
+type ModelCatalog =
+  | { backend: 'recipes'; models: []; defaults: Record<string, never> }
+  | { backend: 'openrouter'; models: ModelChoice[]; defaults: { design: string; sandbox: string } };
+
 export function artifactUrl(path: string): string {
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) {
@@ -98,11 +107,12 @@ async function request<T>(path: string, method = 'GET', body?: unknown, signal?:
 
 export const api = {
   examples: () => request<Example[]>('/api/examples'),
-  promptEngine: () => request<{ provider: 'recipes' } | { provider: 'openrouter'; model: string }>('/api/prompt-engine'),
-  design: (prompt: string, revision?: string) => request<Design>('/api/design', 'POST', { prompt, revision }),
+  models: () => request<ModelCatalog>('/api/models'),
+  design: (prompt: string, revision?: string, model?: string) =>
+    request<Design>('/api/design', 'POST', { prompt, revision, model }),
   get: (revision: string) => request<Design>(`/api/design/${encodeURIComponent(revision)}`),
-  sandbox: (revision: string, goal: string, signal: AbortSignal) =>
-    request<SandboxScene>(`/api/design/${encodeURIComponent(revision)}/sandbox`, 'POST', { goal }, signal),
+  sandbox: (revision: string, goal: string, signal: AbortSignal, model?: string) =>
+    request<SandboxScene>(`/api/design/${encodeURIComponent(revision)}/sandbox`, 'POST', { goal, model }, signal),
   resize: (revision: string, parameters: Record<string, number>, signal: AbortSignal) =>
     request<Design>(`/api/design/${encodeURIComponent(revision)}`, 'PATCH', { parameters }, signal),
 };

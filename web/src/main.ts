@@ -1,5 +1,5 @@
 import { api, artifactUrl } from './api';
-import type { Design, FitScene, Parameter } from './api';
+import type { Design, FitScene, ModelChoice, Parameter } from './api';
 import { assistantIcon, downloadIcon, exampleIcon, layout, partIcon, referenceIcon } from './layout';
 import { CadViewer } from './viewer';
 import { pegTargets } from './sandbox-geometry';
@@ -26,6 +26,7 @@ const measurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 
 element('app').innerHTML = layout;
 const form = element<HTMLFormElement>('design-form');
 const prompt = element<HTMLTextAreaElement>('prompt');
+const designModel = element<HTMLSelectElement>('design-model');
 const submit = element<HTMLButtonElement>('submit-prompt');
 const chat = element('conversation-log');
 const viewport = element('viewport');
@@ -60,6 +61,7 @@ const pegTarget = element<HTMLSelectElement>('peg-target');
 const pegDiameter = element<HTMLInputElement>('peg-diameter');
 const pegResult = element('peg-result');
 const sandboxGoal = element<HTMLInputElement>('sandbox-goal');
+const sandboxModel = element<HTMLSelectElement>('sandbox-model');
 const sandboxGenerate = element<HTMLButtonElement>('sandbox-generate');
 const bedSize = element<HTMLSelectElement>('bed-size');
 const workspace = element('workspace');
@@ -88,7 +90,7 @@ let physicsTool: 'drop' | 'sandbox' = 'drop';
 let sandboxBalls = 0;
 let measuredPeg: number | undefined;
 let targets: PegTarget[] = [];
-let hasModelPlanner = false;
+let modelsConfigured = false;
 let sandboxRequest: AbortController | undefined;
 let fitScene: FitScene | undefined;
 let inspectGeometry = false;
@@ -127,10 +129,14 @@ function setAvailability(): void {
   physicsToggle.hidden = sandboxActive;
   element('sandbox-controls').hidden = !sandboxActive;
   element('sandbox-pegs').hidden = physicsState !== 'running' || !targets.length;
-  element('sandbox-ai').hidden = physicsState !== 'running' || !hasModelPlanner;
+  const canPlan = sandboxActive && physicsState === 'running' && modelsConfigured;
+  element('sandbox-ai').hidden = !canPlan;
+  element('sandbox-model-status').hidden = !sandboxActive || physicsState !== 'running' || modelsConfigured;
+  element('design-model-field').hidden = !modelsConfigured;
+  designModel.disabled = !modelsConfigured || promptBusy;
+  sandboxModel.disabled = sandboxGenerate.disabled = !canPlan || !!sandboxRequest;
   sandboxBall.disabled = physicsState !== 'running' || sandboxBalls === 6;
   element<HTMLButtonElement>('sandbox-reset').disabled = physicsState !== 'running';
-  sandboxGenerate.disabled = !!sandboxRequest;
   explode.disabled = (design?.parts.length ?? 0) < 2 || references.checked;
   references.disabled = !design?.parts.some((part) => part.reference);
 }
@@ -425,7 +431,7 @@ sandboxGenerate.addEventListener('click', async () => {
   message(sandboxStatus, 'Planning test scene…');
   setAvailability();
   try {
-    const scene = await api.sandbox(design.revision, sandboxGoal.value.trim(), request.signal);
+    const scene = await api.sandbox(design.revision, sandboxGoal.value.trim(), request.signal, sandboxModel.value || undefined);
     if (sandboxRequest !== request) return;
     sandboxBalls = 0;
     measuredPeg = undefined;
@@ -686,6 +692,7 @@ function appendMessage(role: 'user' | 'assistant', text: string, title?: string)
 
 async function submitPrompt(text: string, startFresh = false): Promise<void> {
   if (!text || promptBusy) return;
+  const model = startFresh ? undefined : designModel.value || undefined;
   const errorNode = element('design-error');
   message(errorNode, '');
   setPromptBusy(true, design && !startFresh ? 'Revising…' : 'Generating…');
@@ -696,7 +703,7 @@ async function submitPrompt(text: string, startFresh = false): Promise<void> {
     }
     const previous = startFresh ? undefined : design;
     if (!design) setPreviewState('loading', 'Generating design…');
-    const record = await api.design(text, previous?.revision);
+    const record = await api.design(text, previous?.revision, model);
     showDesign(record, !previous || previous.kind !== record.kind);
     appendMessage('assistant', record.summary, record.name);
     if (!startFresh) prompt.value = '';
@@ -744,17 +751,57 @@ async function loadExamples(): Promise<void> {
   }
 }
 
-async function loadPromptEngine(): Promise<void> {
-  const status = element('prompt-engine');
+function configureModelPicker(select: HTMLSelectElement, defaultModel: string, models: ModelChoice[]): void {
+  select.replaceChildren(new Option(`Deployment default — ${defaultModel}`, ''));
+  const groups = new Map<string, HTMLOptGroupElement>();
+  for (const { id, provider } of models) {
+    let group = groups.get(provider);
+    if (!group) {
+      group = document.createElement('optgroup');
+      group.label = provider;
+      groups.set(provider, group);
+      select.append(group);
+    }
+    group.append(new Option(id, id));
+  }
+  const key = `open3dmodeling:${select.id}`;
   try {
-    const engine = await api.promptEngine();
-    hasModelPlanner = engine.provider === 'openrouter';
+    const saved = localStorage.getItem(key);
+    if (saved !== null) {
+      if (models.some(({ id }) => id === saved)) select.value = saved;
+      else localStorage.removeItem(key);
+    }
+  } catch {
+    // Selection still works when browser storage is blocked.
+  }
+  select.addEventListener('change', () => {
+    try {
+      if (select.value) localStorage.setItem(key, select.value);
+      else localStorage.removeItem(key);
+    } catch {
+      // Selection still works when browser storage is blocked.
+    }
+  });
+}
+
+async function loadModels(): Promise<void> {
+  const status = element('prompt-engine');
+  const sandboxModelStatus = element('sandbox-model-status');
+  try {
+    const catalog = await api.models();
+    if (catalog.backend === 'openrouter') {
+      configureModelPicker(designModel, catalog.defaults.design, catalog.models);
+      configureModelPicker(sandboxModel, catalog.defaults.sandbox, catalog.models);
+      modelsConfigured = true;
+      status.textContent = 'OpenRouter is configured for CAD design and fit planning. Starter parts run locally.';
+    } else {
+      status.textContent = 'Built-in prompts only. Choose a starter part, or use OpenCode via MCP for custom plans.';
+      sandboxModelStatus.textContent = 'Built-in tests only. Model-generated tests require OpenRouter.';
+    }
     setAvailability();
-    status.textContent = engine.provider === 'openrouter'
-      ? `Free-form prompts go to OpenRouter (${engine.model}). Starter parts run locally.`
-      : 'Built-in prompts only. Choose a starter part, or use OpenCode via MCP for custom plans.';
-  } catch (error) {
-    status.textContent = `Could not check the prompt engine: ${errorText(error)}`;
+  } catch {
+    status.textContent = 'Could not load model choices. You can still submit a design without choosing a model.';
+    sandboxModelStatus.textContent = 'Could not load model choices. You can still run built-in tests.';
   }
 }
 
@@ -776,6 +823,6 @@ async function restoreRevision(revision: string): Promise<void> {
 
 setPreviewOptions();
 void loadExamples();
-void loadPromptEngine();
+void loadModels();
 const revision = new URLSearchParams(window.location.search).get('revision');
 if (revision) void restoreRevision(revision);

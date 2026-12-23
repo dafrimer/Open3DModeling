@@ -31,6 +31,7 @@ class PromptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: Prompt
     revision: UUID4 | None = None
+    model: str | None = None
 
 
 class EditRequest(BaseModel):
@@ -117,10 +118,12 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
         return [{"id": key, "name": design.name, "prompt": design.prompt} for key, design in DESIGNS.items()]
 
     async def create_model(request: PromptRequest) -> dict:
+        if planner is None and request.model is not None:
+            raise HTTPException(503, "No prompt model is connected. You can still use a built-in recipe.")
         parent = await run_in_threadpool(revisions.get, request.revision) if request.revision else None
-        starter = parent is None and request.prompt.casefold() in starter_prompts
+        starter = request.model is None and parent is None and request.prompt.casefold() in starter_prompts
         if planner and not starter:
-            proposal = await planner.propose(request.prompt, parent)
+            proposal = await planner.propose(request.prompt, parent, model=request.model)
             if proposal.plan is not None:
                 return await run_in_threadpool(revisions.build_plan, proposal.plan)
             recipe = proposal.recipe
@@ -188,6 +191,20 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
     def prompt_engine() -> dict[str, str]:
         return {"provider": "openrouter", "model": planner.model} if planner else {"provider": "recipes"}
 
+    @api.get("/api/models")
+    def models(provider: str | None = None) -> dict:
+        if planner is None:
+            return {"backend": "recipes", "models": [], "defaults": {}}
+        entries = []
+        for model in planner.models:
+            publisher = model.split("/", 1)[0]
+            if provider in (None, "openrouter", publisher):
+                entries.append({"id": model, "provider": publisher})
+        return {
+            "backend": "openrouter", "models": entries,
+            "defaults": {"design": planner.model, "sandbox": planner.sandbox_model},
+        }
+
     api.add_api_route("/api/examples", examples, methods=["GET"])
     api.add_api_route("/api/design", create_model, methods=["POST"], status_code=201)
     api.add_api_route("/api/plan", revisions.build_plan, methods=["POST"], status_code=201)
@@ -199,7 +216,7 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
         if planner is None:
             raise HTTPException(503, "No prompt model is connected. You can still add test objects manually.")
         design = await run_in_threadpool(revisions.get, revision)
-        return await planner.sandbox(request.goal, design)
+        return await planner.sandbox(request.goal, design, model=request.model)
 
     @api.get("/api/design/{revision}/files/{extension}", response_class=FileResponse)
     def artifact(revision: UUID4, extension: str) -> Response:
@@ -217,7 +234,13 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
 
 def configured_planner() -> OpenRouter | None:
     key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    return OpenRouter(key, os.getenv("OPEN3D_PROMPT_MODEL", DEFAULT_MODEL)) if key else None
+    if not key:
+        return None
+    shared = os.getenv("OPEN3D_PROMPT_MODEL", "").strip() or DEFAULT_MODEL
+    design = os.getenv("OPEN3D_DESIGN_MODEL", "").strip() or shared
+    sandbox = os.getenv("OPEN3D_SANDBOX_MODEL", "").strip() or shared
+    allowed = tuple(model for entry in os.getenv("OPEN3D_ALLOWED_MODELS", "").split(",") if (model := entry.strip()))
+    return OpenRouter(key, design, sandbox_model=sandbox, allowed_models=allowed)
 
 
 app = create_app(
