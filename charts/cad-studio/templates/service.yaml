@@ -1,0 +1,17 @@
+{{- if .Values.service.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cad-studio.fullname" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "cad-studio.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "cad-studio.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: app
+      port: {{ .Values.service.port }}
+      targetPort: app
+{{- end }}

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cad-studio
+description: Deploy a CAD Studio component behind a cluster-managed reverse proxy
+version: 0.1.0
+type: application

@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["image", "replicaCount", "service", "persistence"],
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["ref", "pullPolicy"],
+      "properties": {
+        "ref": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "replicaCount": { "type": "integer", "minimum": 1 },
+    "service": {
+      "type": "object",
+      "required": ["enabled", "port", "containerPort"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "containerPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "required": ["enabled", "mountPath", "existingClaim", "size"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mountPath": { "type": "string", "pattern": "^/[^/]+" },
+        "existingClaim": { "type": "string" },
+        "size": { "type": "string", "minLength": 1 },
+        "storageClass": { "type": ["string", "null"] }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": { "properties": { "mountPath": { "not": { "enum": ["/tmp", "/tmp/"] } } } }
+    }
+  },
+  "if": { "properties": { "persistence": { "properties": { "enabled": { "const": true } } } } },
+  "then": { "properties": { "replicaCount": { "const": 1 } } }
+}

@@ -1,0 +1,43 @@
+image:
+  # Required. Supply a tagged image or a digest reference.
+  ref: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicaCount: 1
+command: []
+args: []
+env: []
+envFrom: []
+resources: {}
+
+# Install one release per component. Disable the Service for background workers.
+# For a web release, point the existing cluster proxy at cad-<release>:port.
+service:
+  enabled: true
+  port: 8000
+  containerPort: 8000
+
+# Override these IDs if the component image expects a different non-root user.
+# The container root filesystem is read-only. /tmp is writable.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+# Supply Kubernetes probe definitions appropriate to the component image.
+startupProbe: {}
+readinessProbe: {}
+livenessProbe: {}
+
+persistence:
+  enabled: false
+  mountPath: /data
+  # Use an existing claim to keep artifacts independent of the Helm release.
+  existingClaim: ""
+  size: 5Gi
+  # null uses the default StorageClass; "" requests no StorageClass.
+  storageClass: null

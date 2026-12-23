@@ -1,0 +1,9 @@
+{{- if .Values.service.enabled -}}
+Cluster proxy upstream: {{ include "cad-studio.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+Configure DNS, TLS, authentication and any WebSocket upgrades in the existing proxy.
+{{- else -}}
+This release has no Service; run it as a background component.
+{{- end }}
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+The chart-managed PVC is deleted on Helm uninstall. Use an existing claim when artifacts must outlive the release.
+{{- end }}
