@@ -1,0 +1,4 @@
+build123d==0.15.0
+fastapi==0.128.8
+fastmcp==2.14.5
+uvicorn==0.40.0
