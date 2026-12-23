@@ -6,13 +6,16 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "test:browser": "node --test tests/modes.test.mjs"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
     "three": "0.181.2"
   },
   "devDependencies": {
     "@types/three": "0.181.0",
+    "playwright": "1.58.2",
     "typescript": "5.9.3",
     "vite": "7.2.2"
   }

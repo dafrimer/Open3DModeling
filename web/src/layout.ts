@@ -52,7 +52,7 @@ export const layout = `
         </form>
       </div>
     </aside>
-    <section class="workspace" aria-label="Model workspace">
+    <section id="workspace" class="workspace" aria-label="Model workspace">
       <div class="stage">
         <div id="viewport" class="viewport" data-model-state="empty"></div>
         <div class="canvas-header">
@@ -96,28 +96,55 @@ export const layout = `
           </div>
         </section>
         <section id="try-panel" role="tabpanel" aria-labelledby="tab-try" tabindex="0" hidden>
-          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Inspect the fit</h2><p>Explore the assembled geometry.</p></div></div>
-          <fieldset id="preview-controls" class="preview-controls" disabled>
+          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Try the design</h2><p>Inspect fit or run a rigid-body drop.</p></div></div>
+          <div id="try-empty" class="empty-panel">
+            <p>Generate a design before trying it.</p>
+            <button type="button" class="text-button" data-generate-design>Go to design prompt</button>
+          </div>
+          <fieldset id="preview-controls" class="preview-controls" disabled hidden>
             <legend class="sr-only">Preview controls</legend>
-            <div class="parameter-row">
-              <div class="parameter-heading"><label for="section-slider">Section height</label><output id="section-value" for="section-slider">Full model</output></div>
-              <input id="section-slider" type="range" min="0" max="100" step="1" value="100" aria-describedby="section-description" />
-              <p id="section-description" class="control-note">Clips geometry above the selected height.</p>
+            <div class="physics-actions">
+              <button type="button" class="action-button" id="physics-toggle" aria-pressed="false">Drop test</button>
+              <button type="button" class="text-button" id="physics-reset" hidden>Reset drop</button>
             </div>
-            <label class="check-row"><input type="checkbox" id="explode-toggle" /><span>Exploded view</span></label>
-            <label class="check-row"><input type="checkbox" id="references-toggle" /><span>Hide fit references</span></label>
+            <p id="physics-status" class="control-note" role="status" hidden></p>
+            <p id="physics-note" class="control-note" hidden>Approximate collisions only. The preview does not model flex or stress.</p>
+            <p id="physics-error" class="inline-error" role="alert" hidden></p>
+            <fieldset id="fit-controls" class="preview-controls">
+              <legend class="sr-only">Fit controls</legend>
+              <div class="parameter-row">
+                <div class="parameter-heading"><label for="section-slider">Section height</label><output id="section-value" for="section-slider">Full model</output></div>
+                <input id="section-slider" type="range" min="0" max="100" step="1" value="100" aria-describedby="section-description" />
+                <p id="section-description" class="control-note">Clips geometry above the selected height.</p>
+              </div>
+              <label class="check-row"><input type="checkbox" id="explode-toggle" /><span>Exploded view</span></label>
+              <label class="check-row"><input type="checkbox" id="references-toggle" /><span>Hide fit references</span></label>
+            </fieldset>
           </fieldset>
           <p class="panel-note">Preview changes do not modify the design or exported files.</p>
         </section>
         <section id="build-panel" role="tabpanel" aria-labelledby="tab-build" tabindex="0" hidden>
-          <div class="inspector-header"><span class="section-icon">${icon(download, 18)}</span><div><h2>Export design</h2><p>Take the model to your tools.</p></div></div>
-          <p id="exports-empty" class="empty-panel">Generate a design to see its size and download files.</p>
+          <div class="inspector-header"><span class="section-icon">${icon(download, 18)}</span><div><h2>Prepare to print</h2><p>Check the footprint and download files.</p></div></div>
+          <div id="exports-empty" class="empty-panel">
+            <p>Generate a design to see its size and download files.</p>
+            <button type="button" class="text-button" data-generate-design>Go to design prompt</button>
+          </div>
           <div id="exports" hidden>
+            <label class="bed-size">Print bed size
+              <select id="bed-size">
+                <option value="80">80 × 80 mm</option>
+                <option value="120">120 × 120 mm</option>
+                <option value="180">180 × 180 mm</option>
+                <option value="220" selected>220 × 220 mm</option>
+                <option value="256">256 × 256 mm</option>
+              </select>
+            </label>
+            <p id="bed-fit" class="fit-status" role="status"></p>
             <h3 class="eyebrow">Model extents</h3>
             <dl id="model-dimensions" class="dimensions" aria-label="Model extents in millimeters"></dl>
             <div id="export-links" class="export-links" aria-label="Export formats"></div>
             <p id="export-error" class="inline-error" role="alert" hidden></p>
-            <p class="panel-note">STL and 3MF exports exclude visual fit references.</p>
+            <p class="panel-note">Bed size is a preview only. Exports exclude fit references. Set the printer, orientation, and supports in your slicer.</p>
           </div>
         </section>
       </aside>
