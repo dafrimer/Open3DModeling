@@ -1,0 +1,356 @@
+annotated-doc==0.0.7
+    # via
+    #   fastapi
+    #   typer
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   httpx
+    #   mcp
+    #   sse-starlette
+    #   starlette
+    #   watchfiles
+anytree==2.13.0
+    # via build123d
+asttokens==3.0.2
+    # via stack-data
+attrs==26.1.0
+    # via
+    #   cyclopts
+    #   jsonschema
+    #   jsonschema-path
+    #   referencing
+authlib==1.10.0
+    # via fastmcp
+bd-materials==0.2.6
+    # via build123d
+beartype==0.23.1
+    # via
+    #   py-key-value-aio
+    #   py-key-value-shared
+build123d==0.15.0
+    # via -r requirements.in
+burner-redis==0.1.7
+    # via pydocket
+cachetools==8.0.5
+    # via py-key-value-aio
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+    #   requests
+cffi==2.1.1
+    # via cryptography
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via uvicorn
+cloudpickle==3.1.3
+    # via pydocket
+cronsim==2.9
+    # via pydocket
+cryptography==51.0.1
+    # via
+    #   authlib
+    #   joserfc
+    #   pyjwt
+    #   secretstorage
+cyclopts==5.9.0
+    # via fastmcp
+dataclasses-json==0.6.7
+    # via pygltflib
+deprecated==3.0.1
+    # via pygltflib
+diskcache==5.6.4
+    # via py-key-value-aio
+dnspython==2.9.2
+    # via email-validator
+docstring-parser==0.18.0
+    # via cyclopts
+email-validator==2.4.0
+    # via pydantic
+exceptiongroup==1.3.2
+    # via fastmcp
+executing==2.3.0
+    # via stack-data
+ezdxf==1.4.5
+    # via build123d
+fastapi==0.128.8
+    # via -r requirements.in
+fastmcp==2.14.5
+    # via -r requirements.in
+fonttools==4.69.1
+    # via
+    #   build123d
+    #   ezdxf
+h11==0.16.0
+    # via
+    #   httpcore
+    #   uvicorn
+httpcore==1.0.9
+    # via httpx
+httpx==0.29.0
+    # via
+    #   fastmcp
+    #   mcp
+httpx-sse==0.4.3
+    # via mcp
+idna==3.22
+    # via
+    #   anyio
+    #   email-validator
+    #   httpx
+    #   requests
+ipython==9.19.1
+    # via build123d
+ipython-pygments-lexers==1.2.0
+    # via ipython
+jaraco-classes==3.4.0
+    # via keyring
+jaraco-context==6.1.2
+    # via keyring
+jaraco-functools==4.6.0
+    # via keyring
+jedi==0.20.2
+    # via ipython
+jeepney==0.9.0
+    # via
+    #   keyring
+    #   secretstorage
+joserfc==1.8.0
+    # via authlib
+jsonref==1.1.0
+    # via fastmcp
+jsonschema==4.26.0
+    # via mcp
+jsonschema-path==0.5.0
+    # via fastmcp
+jsonschema-specifications==2025.9.1
+    # via jsonschema
+keyring==25.7.0
+    # via py-key-value-aio
+lib3mf==2.5.0
+    # via build123d
+markdown-it-py==4.4.0
+    # via rich
+marshmallow==3.26.2
+    # via dataclasses-json
+matplotlib-inline==0.2.2
+    # via ipython
+mcp==1.30.0
+    # via fastmcp
+mdurl==0.1.2
+    # via markdown-it-py
+more-itertools==11.2.1
+    # via
+    #   jaraco-classes
+    #   jaraco-functools
+mypy-extensions==1.2.0
+    # via typing-inspect
+nanocct==8.0.2.2
+    # via
+    #   build123d
+    #   ocp-gordon
+    #   ocpsvg
+numpy==2.5.5
+    # via
+    #   build123d
+    #   ezdxf
+    #   nanocct
+    #   ocp-gordon
+    #   scipy
+    #   svgpathtools
+    #   threejs-materials
+ocp-gordon==0.4.0
+    # via build123d
+ocpsvg==0.8.0
+    # via build123d
+openapi-pydantic==0.6.0
+    # via fastmcp
+opentelemetry-api==1.46.2
+    # via pydocket
+packaging==26.4
+    # via
+    #   fastmcp
+    #   marshmallow
+parso==0.8.8
+    # via jedi
+pathable==0.6.0
+    # via jsonschema-path
+pathvalidate==3.3.1
+    # via py-key-value-aio
+pexpect==4.9.0
+    # via ipython
+pillow==13.0.0
+    # via threejs-materials
+platformdirs==4.16.0
+    # via
+    #   fastmcp
+    #   threejs-materials
+prometheus-client==0.27.0
+    # via pydocket
+prompt-toolkit==3.0.53
+    # via ipython
+psutil==7.2.2
+    # via ipython
+ptyprocess==0.7.0
+    # via pexpect
+pure-eval==0.2.4
+    # via stack-data
+py-key-value-aio==0.3.0
+    # via
+    #   fastmcp
+    #   pydocket
+py-key-value-shared==0.3.0
+    # via py-key-value-aio
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via
+    #   fastapi
+    #   fastmcp
+    #   mcp
+    #   openapi-pydantic
+    #   pydantic-settings
+    #   typer
+pydantic-core==2.50.5
+    # via pydantic
+pydantic-settings==2.16.4
+    # via mcp
+pydocket==0.36.3
+    # via fastmcp
+pygltflib==1.16.5
+    # via threejs-materials
+pygments==2.21.1
+    # via
+    #   ipython
+    #   ipython-pygments-lexers
+    #   rich
+    #   rich-rst
+pyjwt==2.15.1
+    # via mcp
+pyparsing==3.3.4
+    # via ezdxf
+pyperclip==1.11.0
+    # via fastmcp
+python-dotenv==1.2.4
+    # via
+    #   fastmcp
+    #   pydantic-settings
+python-json-logger==4.2.0
+    # via pydocket
+python-multipart==0.0.37
+    # via mcp
+pyyaml==6.0.5
+    # via jsonschema-path
+redis==8.2.1
+    # via
+    #   py-key-value-aio
+    #   pydocket
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-path
+    #   jsonschema-specifications
+requests==2.34.2
+    # via
+    #   build123d
+    #   threejs-materials
+rich==15.0.0
+    # via
+    #   cyclopts
+    #   fastmcp
+    #   pydocket
+    #   rich-rst
+    #   typer
+rich-rst==2.2.0
+    # via cyclopts
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
+scipy==1.18.1
+    # via
+    #   build123d
+    #   ocp-gordon
+    #   svgpathtools
+secretstorage==3.5.0
+    # via keyring
+shellingham==1.5.4
+    # via typer
+sse-starlette==4.0.1
+    # via mcp
+stack-data==0.6.3
+    # via ipython
+starlette==0.52.1
+    # via
+    #   fastapi
+    #   mcp
+    #   sse-starlette
+svgelements==1.9.6
+    # via ocpsvg
+svgpathtools==1.8.0
+    # via build123d
+svgwrite==1.4.3
+    # via svgpathtools
+threejs-materials==1.2.5
+    # via
+    #   bd-materials
+    #   build123d
+traitlets==5.16.1
+    # via
+    #   ipython
+    #   matplotlib-inline
+trianglesolver==1.2
+    # via build123d
+typer==0.29.5
+    # via pydocket
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   authlib
+    #   build123d
+    #   exceptiongroup
+    #   ezdxf
+    #   fastapi
+    #   mcp
+    #   opentelemetry-api
+    #   py-key-value-shared
+    #   pydantic
+    #   pydantic-core
+    #   pydantic-settings
+    #   pydocket
+    #   referencing
+    #   starlette
+    #   typing-inspect
+    #   typing-inspection
+typing-inspect==0.9.0
+    # via dataclasses-json
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   mcp
+    #   pydantic
+    #   pydantic-settings
+uncalled-for==0.7.0
+    # via pydocket
+urllib3==2.8.1
+    # via requests
+uvicorn==0.40.0
+    # via
+    #   -r requirements.in
+    #   fastmcp
+    #   mcp
+watchfiles==1.3.0
+    # via pydocket
+wcwidth==0.9.6
+    # via prompt-toolkit
+webcolors==24.8.0
+    # via
+    #   bd-materials
+    #   build123d
+websockets==17.4
+    # via fastmcp
+wrapt==2.5.2
+    # via deprecated
