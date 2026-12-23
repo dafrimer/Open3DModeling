@@ -217,6 +217,49 @@ def test_openrouter_builds_novel_parts_and_revises_them(tmp_path):
         assert api.patch(f'/api/design/{model["revision"]}', json={"parameters": {"width": 30}}).status_code == 422
 
 
+def test_sandbox_without_provider_stays_manual(api):
+    part = api.post("/api/plan", json=pen_holder()).json()
+    response = api.post(f'/api/design/{part["revision"]}/sandbox', json={})
+    assert response.status_code == 503 and "manually" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("variant", ["valid", "invalid_position", "invalid_shape", "too_large", "unexpected_code"])
+def test_openrouter_sandbox_uses_saved_geometry_without_publishing_a_revision(tmp_path, variant):
+    prop = {"shape": "peg", "position": [.18, .5], "size": [11, 11, 40]}
+    if variant == "invalid_position":
+        prop["position"] = [-.1, .5]
+    if variant == "invalid_shape":
+        prop["shape"] = "spring"
+    if variant == "too_large":
+        prop["size"] = [11, 11, 90]
+    if variant == "unexpected_code":
+        prop["script"] = "console.log('untrusted')"
+    expected = {"title": "Pen fit", "instructions": "Try an 11 mm peg in the first hole.", "props": [prop]}
+    requests = []
+
+    def reply(request):
+        payload = json.loads(request.content)
+        assert payload["response_format"]["json_schema"]["name"] == "sandbox_scene"
+        assert "tools" not in payload
+        requests.append(json.loads(payload["messages"][-1]["content"]))
+        return Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(expected)}}]})
+
+    planner = OpenRouter("test-key", DEFAULT_MODEL, transport=MockTransport(reply))
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        part = api.post("/api/plan", json=pen_holder()).json()
+        assert not requests
+        url = f'/api/design/{part["revision"]}'
+        response = api.post(f"{url}/sandbox", json={"goal": "Check whether a pen fits"})
+        assert requests[0]["goal"] == "Check whether a pen fits"
+        assert requests[0]["design"]["plan"] == pen_holder()
+        if variant == "valid":
+            assert response.status_code == 200 and response.json() == expected
+        else:
+            assert response.status_code == 502 and "console.log" not in response.text
+        assert api.get(url).json() == part
+        assert [p.name for p in (tmp_path / "models").iterdir()] == [part["revision"]]
+
+
 def provider_timeout(request):
     raise ReadTimeout("private detail", request=request)
 

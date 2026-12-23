@@ -28,6 +28,13 @@ export interface FitScene {
   result: string;
 }
 
+interface PlanOperation {
+  mode: 'add' | 'cut';
+  shape: 'box' | 'cylinder_x' | 'cylinder_y' | 'cylinder_z';
+  origin: [number, number, number]; // Lower corner of the operation bounds in CAD XYZ mm.
+  size: [number, number, number];
+}
+
 export interface Design {
   revision: string;
   kind: string;
@@ -36,8 +43,21 @@ export interface Design {
   parameters: Parameter[];
   parts: Part[];
   scene?: FitScene;
+  plan?: { operations: PlanOperation[] };
   dimensions: [number, number, number];
   files: Record<'glb' | 'step' | 'stl' | '3mf', string>;
+}
+
+export interface SandboxProp {
+  shape: 'ball' | 'peg' | 'box';
+  position: [number, number]; // Fractions across the printable footprint, in viewer X and Z.
+  size: [number, number, number]; // Millimeters: width, depth, height.
+}
+
+export interface SandboxScene {
+  title: string;
+  instructions: string;
+  props: SandboxProp[];
 }
 
 export function artifactUrl(path: string): string {
@@ -81,6 +101,8 @@ export const api = {
   promptEngine: () => request<{ provider: 'recipes' } | { provider: 'openrouter'; model: string }>('/api/prompt-engine'),
   design: (prompt: string, revision?: string) => request<Design>('/api/design', 'POST', { prompt, revision }),
   get: (revision: string) => request<Design>(`/api/design/${encodeURIComponent(revision)}`),
+  sandbox: (revision: string, goal: string, signal: AbortSignal) =>
+    request<SandboxScene>(`/api/design/${encodeURIComponent(revision)}/sandbox`, 'POST', { goal }, signal),
   resize: (revision: string, parameters: Record<string, number>, signal: AbortSignal) =>
     request<Design>(`/api/design/${encodeURIComponent(revision)}`, 'PATCH', { parameters }, signal),
 };

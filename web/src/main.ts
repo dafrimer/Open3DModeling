@@ -2,6 +2,8 @@ import { api, artifactUrl } from './api';
 import type { Design, FitScene, Parameter } from './api';
 import { assistantIcon, downloadIcon, exampleIcon, layout, partIcon, referenceIcon } from './layout';
 import { CadViewer } from './viewer';
+import { pegTargets } from './sandbox-geometry';
+import type { PegTarget } from './sandbox-geometry';
 import './styles.css';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -50,6 +52,15 @@ const physicsToggle = element<HTMLButtonElement>('physics-toggle');
 const physicsReset = element<HTMLButtonElement>('physics-reset');
 const physicsStatus = element('physics-status');
 const physicsError = element('physics-error');
+const sandboxToggle = element<HTMLButtonElement>('sandbox-toggle');
+const sandboxBall = element<HTMLButtonElement>('sandbox-ball');
+const sandboxStatus = element('sandbox-status');
+const sandboxError = element('sandbox-error');
+const pegTarget = element<HTMLSelectElement>('peg-target');
+const pegDiameter = element<HTMLInputElement>('peg-diameter');
+const pegResult = element('peg-result');
+const sandboxGoal = element<HTMLInputElement>('sandbox-goal');
+const sandboxGenerate = element<HTMLButtonElement>('sandbox-generate');
 const bedSize = element<HTMLSelectElement>('bed-size');
 const workspace = element('workspace');
 const compactLayout = window.matchMedia('(max-width: 780px)');
@@ -73,6 +84,12 @@ let previewState: 'empty' | 'loading' | 'ready' | 'error' = 'empty';
 type Mode = 'editor' | 'try' | 'build';
 let mode: Mode = 'editor';
 let physicsState: 'off' | 'loading' | 'running' = 'off';
+let physicsTool: 'drop' | 'sandbox' = 'drop';
+let sandboxBalls = 0;
+let measuredPeg: number | undefined;
+let targets: PegTarget[] = [];
+let hasModelPlanner = false;
+let sandboxRequest: AbortController | undefined;
 let fitScene: FitScene | undefined;
 let inspectGeometry = false;
 let fitProgress = 0;
@@ -105,6 +122,15 @@ function setAvailability(): void {
   inspectToggle.textContent = inspectGeometry ? 'Back to fit scene' : 'Inspect geometry';
   fitControls.hidden = (!!fitScene && !inspectGeometry) || physicsState !== 'off';
   fitControls.disabled = physicsState !== 'off';
+  const sandboxActive = physicsState !== 'off' && physicsTool === 'sandbox';
+  sandboxToggle.hidden = physicsState !== 'off' && !sandboxActive;
+  physicsToggle.hidden = sandboxActive;
+  element('sandbox-controls').hidden = !sandboxActive;
+  element('sandbox-pegs').hidden = physicsState !== 'running' || !targets.length;
+  element('sandbox-ai').hidden = physicsState !== 'running' || !hasModelPlanner;
+  sandboxBall.disabled = physicsState !== 'running' || sandboxBalls === 6;
+  element<HTMLButtonElement>('sandbox-reset').disabled = physicsState !== 'running';
+  sandboxGenerate.disabled = !!sandboxRequest;
   explode.disabled = (design?.parts.length ?? 0) < 2 || references.checked;
   references.disabled = !design?.parts.some((part) => part.reference);
 }
@@ -272,17 +298,22 @@ inspectToggle.addEventListener('click', () => {
 
 function updatePhysicsControls(state: typeof physicsState): void {
   physicsState = state;
-  physicsToggle.textContent = state === 'off' ? 'Drop test' : state === 'loading' ? 'Cancel drop' : 'Stop drop test';
-  physicsToggle.setAttribute('aria-pressed', String(state !== 'off'));
-  physicsReset.hidden = state !== 'running';
-  message(physicsStatus, state === 'off' ? '' : state === 'loading' ? 'Preparing rigid-body preview…' : 'Drag the part, then release it.');
-  element('physics-note').hidden = state !== 'running';
+  const dropActive = state !== 'off' && physicsTool === 'drop';
+  const sandboxActive = state !== 'off' && physicsTool === 'sandbox';
+  physicsToggle.textContent = !dropActive ? 'Drop test' : state === 'loading' ? 'Cancel drop' : 'Stop drop test';
+  physicsToggle.setAttribute('aria-pressed', String(dropActive));
+  physicsReset.hidden = !dropActive || state !== 'running';
+  message(physicsStatus, !dropActive ? '' : state === 'loading' ? 'Preparing rigid-body preview…' : 'Drag the part, then release it.');
+  element('physics-note').hidden = !dropActive || state !== 'running';
+  sandboxToggle.textContent = sandboxActive ? 'Close sandbox' : 'Open physics sandbox';
+  sandboxToggle.setAttribute('aria-pressed', String(sandboxActive));
   setAvailability();
   setPreviewOptions();
 }
 
 function stopPhysics(): void {
   if (physicsState === 'off') return;
+  clearSandboxState();
   viewer?.stopPhysics();
   updatePhysicsControls('off');
   viewer?.reset();
@@ -295,6 +326,7 @@ function physicsFailed(detail: string): void {
 
 function runPhysics(): void {
   if (!viewer || previewState !== 'ready') return;
+  physicsTool = 'drop';
   message(physicsError, '');
   resetFit();
   updatePhysicsControls('loading');
@@ -314,6 +346,107 @@ physicsToggle.addEventListener('click', () => {
   else stopPhysics();
 });
 physicsReset.addEventListener('click', runPhysics);
+
+function clearSandboxState(): void {
+  sandboxRequest?.abort();
+  sandboxRequest = undefined;
+  sandboxBalls = 0;
+  measuredPeg = undefined;
+  element('sandbox-suggestion').hidden = true;
+  message(pegResult, '');
+  message(sandboxError, '');
+}
+
+function setPegDiameter(): void {
+  const nominal = targets[pegTarget.selectedIndex]?.diameter;
+  if (nominal === undefined) return;
+  pegDiameter.min = String(nominal / 2);
+  pegDiameter.max = String(nominal * 1.5);
+  pegDiameter.value = String(Number((nominal - Math.min(1, nominal * 0.2)).toFixed(4)));
+}
+
+function updatePegTargets(record: Design): void {
+  targets = pegTargets(record);
+  pegTarget.replaceChildren(...targets.map(({ diameter }, i) => new Option(`Cut ${i + 1} · ${measurement.format(diameter)} mm`, String(i))));
+  setPegDiameter();
+}
+
+function sandboxFailed(detail: string): void {
+  stopPhysics();
+  message(physicsError, `Physics sandbox unavailable: ${detail}`);
+}
+
+sandboxToggle.addEventListener('click', () => {
+  if (physicsState !== 'off') { stopPhysics(); return; }
+  if (!viewer || previewState !== 'ready') return;
+  physicsTool = 'sandbox';
+  resetFit();
+  message(physicsError, '');
+  message(sandboxStatus, 'Preparing Rapier…');
+  updatePhysicsControls('loading');
+  try {
+    viewer.startSandbox(() => {
+      updatePhysicsControls('running');
+      message(sandboxStatus, 'Ready for test objects.');
+    }, (moving) => {
+      message(sandboxStatus, moving ? 'Objects moving…' : 'At rest. Drag an object to move it again.');
+      const height = moving || measuredPeg === undefined ? undefined : viewer?.sandboxBottom(measuredPeg);
+      message(pegResult, height === undefined ? '' : `Peg bottom: ${height.toFixed(1)} mm above the workbench.`);
+    }, sandboxFailed);
+  } catch (error) {
+    sandboxFailed(errorText(error));
+  }
+});
+
+pegTarget.addEventListener('change', setPegDiameter);
+element('peg-drop').addEventListener('click', () => {
+  if (physicsState !== 'running' || !pegDiameter.reportValidity()) return;
+  const index = pegTarget.selectedIndex;
+  measuredPeg = index + 1;
+  message(pegResult, '');
+  viewer?.sandboxPeg(measuredPeg, targets[index], pegDiameter.valueAsNumber);
+});
+sandboxBall.addEventListener('click', () => {
+  viewer?.sandboxBall(-++sandboxBalls);
+  setAvailability();
+});
+element('sandbox-reset').addEventListener('click', () => {
+  clearSandboxState();
+  viewer?.resetSandbox();
+  message(sandboxStatus, 'Ready for test objects.');
+  setAvailability();
+});
+
+sandboxGenerate.addEventListener('click', async () => {
+  if (!design || !viewer || sandboxRequest) return;
+  const request = new AbortController();
+  sandboxRequest = request;
+  message(sandboxError, '');
+  message(sandboxStatus, 'Planning test scene…');
+  setAvailability();
+  try {
+    const scene = await api.sandbox(design.revision, sandboxGoal.value.trim(), request.signal);
+    if (sandboxRequest !== request) return;
+    sandboxBalls = 0;
+    measuredPeg = undefined;
+    message(pegResult, '');
+    viewer.resetSandbox();
+    viewer.sandboxSuggested(scene.props);
+    element('sandbox-title').textContent = scene.title;
+    element('sandbox-instructions').textContent = scene.instructions;
+    element('sandbox-suggestion').hidden = false;
+  } catch (error) {
+    if (sandboxRequest === request) {
+      message(sandboxStatus, '');
+      message(sandboxError, errorText(error));
+    }
+  } finally {
+    if (sandboxRequest === request) {
+      sandboxRequest = undefined;
+      setAvailability();
+    }
+  }
+});
 cameraButtons[0].addEventListener('click', () => viewer?.reset());
 cameraButtons[1].addEventListener('click', () => viewer?.zoom(1.23));
 cameraButtons[2].addEventListener('click', () => viewer?.zoom(1 / 1.23));
@@ -485,6 +618,7 @@ function showDesign(record: Design, reset: boolean): void {
   renderParameters(record.parameters);
   renderParts(record);
   renderExports(record);
+  updatePegTargets(record);
   void showPreview(record, reset);
 }
 
@@ -614,6 +748,8 @@ async function loadPromptEngine(): Promise<void> {
   const status = element('prompt-engine');
   try {
     const engine = await api.promptEngine();
+    hasModelPlanner = engine.provider === 'openrouter';
+    setAvailability();
     status.textContent = engine.provider === 'openrouter'
       ? `Free-form prompts go to OpenRouter (${engine.model}). Starter parts run locally.`
       : 'Built-in prompts only. Choose a starter part, or use OpenCode via MCP for custom plans.';

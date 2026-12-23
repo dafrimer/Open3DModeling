@@ -96,13 +96,42 @@ export const layout = `
           </div>
         </section>
         <section id="try-panel" role="tabpanel" aria-labelledby="tab-try" tabindex="0" hidden>
-          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Try the design</h2><p>See how the part goes into place.</p></div></div>
+          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Try the design</h2><p>Test how the part fits and moves.</p></div></div>
           <div id="try-empty" class="empty-panel">
             <p>Generate a design before trying it.</p>
             <button type="button" class="text-button" data-generate-design>Go to design prompt</button>
           </div>
           <fieldset id="preview-controls" class="preview-controls" disabled hidden>
             <legend class="sr-only">Preview controls</legend>
+            <div class="try-actions">
+              <button type="button" class="action-button" id="sandbox-toggle" aria-pressed="false" aria-controls="sandbox-controls">Open physics sandbox</button>
+            </div>
+            <div id="sandbox-controls" class="fit-scene" hidden>
+              <h3>Physics sandbox</h3>
+              <p class="control-note">The part stays fixed. Drag and release the test objects; they collide with the CAD surface, including holes. Drag empty space to orbit.</p>
+              <div id="sandbox-pegs" class="preview-controls" hidden>
+                <label class="bed-size">Hole target <select id="peg-target"></select></label>
+                <label class="bed-size">Peg diameter (mm) <input id="peg-diameter" type="number" step="any" required /></label>
+                <button type="button" class="action-button" id="peg-drop">Drop test peg</button>
+              </div>
+              <div class="try-actions">
+                <button type="button" class="action-button" id="sandbox-ball">Add ball</button>
+                <button type="button" class="text-button" id="sandbox-reset">Reset sandbox</button>
+              </div>
+              <p id="sandbox-status" class="control-note" role="status" hidden></p>
+              <p id="peg-result" class="control-note" role="status" hidden></p>
+              <div id="sandbox-ai" class="preview-controls" hidden>
+                <label class="bed-size">Test goal (optional) <input id="sandbox-goal" maxlength="240" placeholder="Check whether a pen fits" /></label>
+                <button type="button" class="action-button" id="sandbox-generate">Generate test scene</button>
+                <p class="control-note">This sends the design and goal to the configured OpenRouter model. Collisions run locally.</p>
+              </div>
+              <div id="sandbox-suggestion" class="preview-controls" hidden>
+                <h3 id="sandbox-title"></h3>
+                <p id="sandbox-instructions" class="control-note"></p>
+              </div>
+              <p id="sandbox-error" class="inline-error" role="alert" hidden></p>
+              <p class="control-note">Rigid, approximate contact. No strength or flex prediction.</p>
+            </div>
             <div id="fit-scene" class="fit-scene" hidden>
               <div>
                 <p class="eyebrow">Fit scene</p>
@@ -120,7 +149,7 @@ export const layout = `
               <p id="fit-result" class="fit-result" role="status" hidden></p>
               <p class="control-note">Rigid fit only. This does not predict flex, stress, or load capacity.</p>
             </div>
-            <p id="fit-unavailable" class="empty-panel" hidden>No installation scene is available for this revision. You can still inspect its geometry or run a drop test.</p>
+            <p id="fit-unavailable" class="empty-panel" hidden>No guided installation scene for this revision. Use the physics sandbox to test objects against it.</p>
             <div class="try-actions">
               <button type="button" class="action-button" id="inspect-toggle" aria-controls="fit-controls fit-scene" hidden>Inspect geometry</button>
               <button type="button" class="action-button" id="physics-toggle" aria-pressed="false">Drop test</button>

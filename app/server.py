@@ -21,6 +21,7 @@ from .designs import DESIGNS, parameters_for, parse_prompt
 from .geometry import FILE_TYPES, export_design
 from .openrouter import DEFAULT_MODEL, OpenRouter
 from .plans import Plan, export_plan
+from .sandbox import SandboxGoal, SandboxScene
 
 LOG = logging.getLogger(__name__)
 Prompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
@@ -192,6 +193,13 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
     api.add_api_route("/api/plan", revisions.build_plan, methods=["POST"], status_code=201)
     api.add_api_route("/api/design/{revision}", revisions.get, methods=["GET"])
     api.add_api_route("/api/design/{revision}", edit_model, methods=["PATCH"])
+
+    @api.post("/api/design/{revision}/sandbox")
+    async def plan_sandbox(revision: UUID4, request: SandboxGoal) -> SandboxScene:
+        if planner is None:
+            raise HTTPException(503, "No prompt model is connected. You can still add test objects manually.")
+        design = await run_in_threadpool(revisions.get, revision)
+        return await planner.sandbox(request.goal, design)
 
     @api.get("/api/design/{revision}/files/{extension}", response_class=FileResponse)
     def artifact(revision: UUID4, extension: str) -> Response:
