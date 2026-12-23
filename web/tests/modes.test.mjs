@@ -80,6 +80,9 @@ test('mobile tabs reveal empty instructions and the finished workflow', async ()
     const tryTab = page.getByRole('tab', { name: 'Try it' });
     const buildTab = page.getByRole('tab', { name: 'Build it' });
     const goToPrompt = page.getByRole('button', { name: 'Go to design prompt' });
+    const units = page.getByLabel('Measurement units', { exact: true });
+    assert(await isOnScreen(units));
+    await units.selectOption('in');
     for (const tab of [tryTab, buildTab]) {
       await tab.tap();
       await nextPaint(page);
@@ -96,6 +99,7 @@ test('mobile tabs reveal empty instructions and the finished workflow', async ()
     assert(!Object.hasOwn(starter.postDataJSON(), 'model'));
     await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
     assert(await isOnScreen(page.getByLabel('Print bed size')));
+    assert.match(await page.getByLabel('Print bed size').locator('option:checked').textContent(), / in$/);
     await tryTab.tap();
     await nextPaint(page);
     assert(await isOnScreen(page.getByRole('button', { name: 'Play fit', exact: true })));
@@ -134,6 +138,55 @@ test('CAD model overrides survive reload, but defaults and starter parts omit th
     const starterBody = starter.request().postDataJSON();
     assert(!Object.hasOwn(starterBody, 'model'));
     assert(!Object.hasOwn(starterBody, 'revision'));
+  });
+});
+
+test('measurement units persist, and imperial dimension edits save canonical millimeters', async () => {
+  await usingBrowser({}, async (page) => {
+    const first = await (await generate(page, 'build a drywall patch clip')).json();
+    await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
+    const row = () => page.getByLabel('Drywall thickness value (in)', { exact: true });
+    const units = page.getByLabel('Measurement units', { exact: true });
+    assert.equal(await units.inputValue(), 'mm');
+    const patches = [];
+    page.on('request', (request) => { if (request.method() === 'PATCH') patches.push(request.postDataJSON()); });
+    await units.selectOption('in');
+    assert.equal(await row().inputValue(), '0.5');
+    await page.getByRole('tab', { name: 'Build it' }).click();
+    const bed = page.getByLabel('Print bed size');
+    await bed.selectOption('80');
+    assert.match(await bed.locator('option:checked').textContent(), /^3\.1496 × 3\.1496 in$/);
+    assert((await page.getByLabel('Model extents in inches').locator('dd').allTextContents()).every((value) => value.endsWith(' in')));
+    await units.selectOption('mm');
+    assert.equal(await bed.inputValue(), '80');
+    assert.match(await bed.locator('option:checked').textContent(), /80 × 80 mm/);
+    await units.selectOption('in');
+    await page.reload();
+    await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
+    assert.equal(await units.inputValue(), 'in');
+    assert.equal(new URL(page.url()).searchParams.get('revision'), first.revision);
+    assert.equal(patches.length, 0, 'switching units must not publish a revision');
+    await row().fill('9');
+    await row().press('Tab');
+    assert.equal(await row().evaluate((input) => input.validity.rangeOverflow), true);
+    await row().fill('0.625');
+    const [saved] = await Promise.all([
+      page.waitForResponse((response) => response.request().method() === 'PATCH'),
+      row().press('Tab'),
+    ]);
+    assert.equal(saved.status(), 200, await saved.text());
+    const revised = await saved.json();
+    assert.equal(revised.parameters.find(({ key }) => key === 'board').value, 15.875);
+    assert.deepEqual(patches, [{ parameters: { board: 15.875 } }]);
+    await page.locator(`#viewport[data-revision="${revised.revision}"][data-model-state="ready"]`).waitFor();
+    await page.getByRole('tab', { name: 'Try it' }).click();
+    await page.getByLabel('Fit progress').press('End');
+    const fit = page.getByRole('status').filter({ hasText: /^Seated:/ });
+    await fit.waitFor();
+    assert.match(await fit.textContent(), /0\.0197 in of clearance/);
+    await units.selectOption('mm');
+    assert.match(await fit.textContent(), /0\.5 mm of clearance/);
+    assert.equal(new URL(page.url()).searchParams.get('revision'), revised.revision);
   });
 });
 
@@ -262,11 +315,20 @@ test('sandbox tests pen fit in the concave mesh without changing the saved CAD',
     await result.waitFor();
     const inserted = Number((await result.textContent()).match(/([\d.]+) mm/)[1]);
     assert(Math.abs(inserted - 4) < 1, `11 mm peg should reach the bottom, not rest on the rim: ${inserted} mm`);
-    await diameter.fill('14');
+    const units = page.getByLabel('Measurement units', { exact: true });
+    await units.selectOption('in');
+    assert.equal(await target.inputValue(), '1');
+    assert.match(await target.locator('option:checked').textContent(), /0\.4724 in/);
+    assert.match(await result.textContent(), / in above the workbench/);
+    const inches = page.getByLabel('Peg diameter (in)');
+    assert.equal(await inches.inputValue(), '0.433071');
+    await inches.fill('0.55');
     await drop.click();
     await result.waitFor();
-    const blocked = Number((await result.textContent()).match(/([\d.]+) mm/)[1]);
-    assert(Math.abs(blocked - 36) < 1, `14 mm peg should stop at the rim: ${blocked} mm`);
+    const blocked = Number((await result.textContent()).match(/([\d.]+) in/)[1]);
+    assert(Math.abs(blocked - 36 / 25.4) < 0.04, `0.55 in peg should stop at the rim: ${blocked} in`);
+    await units.selectOption('mm');
+    assert.equal(await diameter.inputValue(), '13.97');
     await page.getByRole('button', { name: 'Reset sandbox' }).click();
     await result.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Add ball' }).click();

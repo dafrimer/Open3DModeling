@@ -16,6 +16,8 @@ Enter a prompt or pick a built-in example:
 - **Try it:** Open the **physics sandbox** to test a fixed part against balls or pegs. For custom plans with vertical cylinder cuts, choose a hole target and a peg diameter; the mesh determines where it stops. With OpenRouter configured, **Generate test scene** creates and drops purpose-sized balls, pegs, or blocks for the current design. Rapier runs the collisions in the browser; the model only supplies a validated setup, never executable code. Guided drywall, cable, and bracket fits, geometry inspection, and the floor drop remain separate tools. These previews do not predict flex, stress, or load capacity.
 - **Build it:** Preview the part on a print bed and download STEP, STL, or 3MF. The print files exclude fit references. Set the printer, orientation, and supports in your slicer and check fit on a physical test piece.
 
+Choose **Metric (mm)** or **Imperial (in)** in the toolbar. This changes dimensions, editable values, fit measurements, and print-bed labels in your browser. The preference is saved locally. Prompts can use explicit units either way; API and CAD export units do not change.
+
 Without a prompt-model key, the browser uses the three built-in recipes. To generate a different shape, enable OpenRouter below or use an MCP client. Custom plans are bounded to one connected solid built by adding or subtracting boxes and axis-aligned cylinders. The studio validates and exports the CAD itself; it never runs model-generated code.
 
 ## Run locally

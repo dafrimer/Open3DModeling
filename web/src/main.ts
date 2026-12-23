@@ -4,6 +4,8 @@ import { assistantIcon, downloadIcon, exampleIcon, layout, partIcon, referenceIc
 import { CadViewer } from './viewer';
 import { pegTargets } from './sandbox-geometry';
 import type { PegTarget } from './sandbox-geometry';
+import { formatFitNote, formatLength, lengthInput, millimeters } from './units';
+import type { LengthUnit } from './units';
 import './styles.css';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -21,7 +23,12 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const measurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+const unitsKey = 'open3dmodeling:measurement-units';
+
+function preferredUnit(): LengthUnit {
+  try { return localStorage.getItem(unitsKey) === 'in' ? 'in' : 'mm'; }
+  catch { return 'mm'; }
+}
 
 element('app').innerHTML = layout;
 const form = element<HTMLFormElement>('design-form');
@@ -64,6 +71,7 @@ const sandboxGoal = element<HTMLInputElement>('sandbox-goal');
 const sandboxModel = element<HTMLSelectElement>('sandbox-model');
 const sandboxGenerate = element<HTMLButtonElement>('sandbox-generate');
 const bedSize = element<HTMLSelectElement>('bed-size');
+const unitsSwitch = element<HTMLSelectElement>('measurement-units');
 const workspace = element('workspace');
 const compactLayout = window.matchMedia('(max-width: 780px)');
 const section = element<HTMLInputElement>('section-slider');
@@ -80,6 +88,7 @@ try {
 }
 
 let design: Design | undefined;
+let lengthUnit = preferredUnit();
 let promptBusy = false;
 let previewVersion = 0;
 let previewState: 'empty' | 'loading' | 'ready' | 'error' = 'empty';
@@ -89,6 +98,8 @@ let physicsState: 'off' | 'loading' | 'running' = 'off';
 let physicsTool: 'drop' | 'sandbox' = 'drop';
 let sandboxBalls = 0;
 let measuredPeg: number | undefined;
+let pegDiameterMm: number | undefined;
+let pegHeightMm: number | undefined;
 let targets: PegTarget[] = [];
 let modelsConfigured = false;
 let sandboxRequest: AbortController | undefined;
@@ -106,12 +117,13 @@ interface ParameterRow {
   root: HTMLElement;
   label: HTMLLabelElement;
   input: HTMLInputElement;
-  output: HTMLOutputElement;
+  number: HTMLInputElement;
+  unit: HTMLElement;
 }
 const rows = new Map<string, ParameterRow>();
 
 function setAvailability(): void {
-  for (const { input } of rows.values()) input.disabled = promptBusy;
+  for (const { input, number } of rows.values()) input.disabled = number.disabled = promptBusy;
   retryResize.disabled = promptBusy;
   const cameraEnabled = !!viewer && previewState !== 'empty' && previewState !== 'error';
   for (const button of cameraButtons) button.disabled = !cameraEnabled;
@@ -248,7 +260,8 @@ function renderFit(): void {
   if (finished && fitScene) {
     const outcome = fitScene.limit === 1 ? 'Seated' : 'Blocked';
     fitResult.dataset.outcome = outcome.toLowerCase();
-    if (fitResult.hidden) message(fitResult, `${outcome}: ${fitScene.result}`);
+    const result = `${outcome}: ${formatFitNote(fitScene.result, lengthUnit)}`;
+    if (fitResult.textContent !== result) message(fitResult, result);
   } else if (!fitResult.hidden) {
     message(fitResult, '');
   }
@@ -359,22 +372,45 @@ function clearSandboxState(): void {
   sandboxBalls = 0;
   measuredPeg = undefined;
   element('sandbox-suggestion').hidden = true;
-  message(pegResult, '');
+  showPegHeight(undefined);
   message(sandboxError, '');
 }
 
-function setPegDiameter(): void {
+function renderPegControls(): void {
+  element('peg-diameter-label').textContent = `Peg diameter (${lengthUnit})`;
+  for (const [i, option] of Array.from(pegTarget.options).entries()) {
+    option.textContent = `Cut ${i + 1} · ${formatLength(targets[i].diameter, lengthUnit)} ${lengthUnit}`;
+  }
   const nominal = targets[pegTarget.selectedIndex]?.diameter;
   if (nominal === undefined) return;
-  pegDiameter.min = String(nominal / 2);
-  pegDiameter.max = String(nominal * 1.5);
-  pegDiameter.value = String(Number((nominal - Math.min(1, nominal * 0.2)).toFixed(4)));
+  pegDiameter.min = lengthInput(nominal / 2, lengthUnit);
+  pegDiameter.max = lengthInput(nominal * 1.5, lengthUnit);
+  pegDiameter.value = pegDiameterMm === undefined ? '' : lengthInput(pegDiameterMm, lengthUnit);
+}
+
+function resetPegDiameter(): void {
+  const nominal = targets[pegTarget.selectedIndex]?.diameter;
+  pegDiameterMm = nominal === undefined ? undefined : nominal - Math.min(1, nominal * 0.2);
+  renderPegControls();
 }
 
 function updatePegTargets(record: Design): void {
   targets = pegTargets(record);
-  pegTarget.replaceChildren(...targets.map(({ diameter }, i) => new Option(`Cut ${i + 1} · ${measurement.format(diameter)} mm`, String(i))));
-  setPegDiameter();
+  pegTarget.replaceChildren(...targets.map((_, i) => new Option('', String(i))));
+  resetPegDiameter();
+}
+
+function showPegHeight(height: number | undefined): void {
+  pegHeightMm = height;
+  const value = height === undefined ? '' : lengthUnit === 'mm' ? height.toFixed(1) : formatLength(height, lengthUnit);
+  message(pegResult, value ? `Peg bottom: ${value} ${lengthUnit} above the workbench.` : '');
+}
+
+function inputMillimeters(input: HTMLInputElement, min: number, max: number): number {
+  const value = input.valueAsNumber;
+  if (value === Number(input.min)) return min;
+  if (value === Number(input.max)) return max;
+  return millimeters(value, lengthUnit);
 }
 
 function sandboxFailed(detail: string): void {
@@ -397,20 +433,28 @@ sandboxToggle.addEventListener('click', () => {
     }, (moving) => {
       message(sandboxStatus, moving ? 'Objects moving…' : 'At rest. Drag an object to move it again.');
       const height = moving || measuredPeg === undefined ? undefined : viewer?.sandboxBottom(measuredPeg);
-      message(pegResult, height === undefined ? '' : `Peg bottom: ${height.toFixed(1)} mm above the workbench.`);
+      showPegHeight(height);
     }, sandboxFailed);
   } catch (error) {
     sandboxFailed(errorText(error));
   }
 });
 
-pegTarget.addEventListener('change', setPegDiameter);
+pegTarget.addEventListener('change', resetPegDiameter);
+pegDiameter.addEventListener('input', () => {
+  if (!pegDiameter.validity.valid) {
+    pegDiameterMm = undefined;
+    return;
+  }
+  const nominal = targets[pegTarget.selectedIndex].diameter;
+  pegDiameterMm = inputMillimeters(pegDiameter, nominal / 2, nominal * 1.5);
+});
 element('peg-drop').addEventListener('click', () => {
-  if (physicsState !== 'running' || !pegDiameter.reportValidity()) return;
+  if (physicsState !== 'running' || !pegDiameter.reportValidity() || pegDiameterMm === undefined) return;
   const index = pegTarget.selectedIndex;
   measuredPeg = index + 1;
-  message(pegResult, '');
-  viewer?.sandboxPeg(measuredPeg, targets[index], pegDiameter.valueAsNumber);
+  showPegHeight(undefined);
+  viewer?.sandboxPeg(measuredPeg, targets[index], pegDiameterMm);
 });
 sandboxBall.addEventListener('click', () => {
   viewer?.sandboxBall(-++sandboxBalls);
@@ -435,7 +479,7 @@ sandboxGenerate.addEventListener('click', async () => {
     if (sandboxRequest !== request) return;
     sandboxBalls = 0;
     measuredPeg = undefined;
-    message(pegResult, '');
+    showPegHeight(undefined);
     viewer.resetSandbox();
     viewer.sandboxSuggested(scene.props);
     element('sandbox-title').textContent = scene.title;
@@ -457,10 +501,9 @@ cameraButtons[0].addEventListener('click', () => viewer?.reset());
 cameraButtons[1].addEventListener('click', () => viewer?.zoom(1.23));
 cameraButtons[2].addEventListener('click', () => viewer?.zoom(1 / 1.23));
 
-function showParameterValue(row: ParameterRow, value: number, unit: string): void {
-  const text = `${measurement.format(value)}${unit ? ` ${unit}` : ''}`;
-  row.output.value = text;
-  row.input.setAttribute('aria-valuetext', text);
+function showParameterValue(row: ParameterRow, mm: number): void {
+  row.number.value = lengthInput(mm, lengthUnit);
+  row.input.setAttribute('aria-valuetext', `${formatLength(mm, lengthUnit)} ${lengthUnit}`);
 }
 
 function createParameterRow(key: string): ParameterRow {
@@ -470,18 +513,36 @@ function createParameterRow(key: string): ParameterRow {
   heading.className = 'parameter-heading';
   const label = document.createElement('label');
   const input = document.createElement('input');
-  const output = document.createElement('output');
+  const measure = document.createElement('span');
+  measure.className = 'parameter-measure';
+  const number = document.createElement('input');
+  number.type = 'number';
+  number.required = true;
+  number.step = 'any';
+  const unit = document.createElement('span');
+  unit.setAttribute('aria-hidden', 'true');
+  measure.append(number, unit);
   input.type = 'range';
   input.name = key;
   input.dataset.parameter = key;
-  heading.append(label, output);
+  heading.append(label, measure);
   root.append(heading, input);
-  const row = { root, label, input, output };
+  const row = { root, label, input, number, unit };
   input.addEventListener('input', () => {
     const parameter = design?.parameters.find((item) => item.key === key);
     if (!parameter || promptBusy) return;
     const value = input.valueAsNumber;
-    showParameterValue(row, value, parameter.unit);
+    showParameterValue(row, value);
+    stageResize(parameter, value);
+  });
+  number.addEventListener('change', () => {
+    const parameter = design?.parameters.find((item) => item.key === key);
+    if (!parameter || promptBusy || !number.reportValidity()) return;
+    const previous = drafts.get(key) ?? parameter.value;
+    if (number.value === lengthInput(previous, lengthUnit)) return;
+    const value = inputMillimeters(number, parameter.min, parameter.max);
+    input.value = String(value);
+    showParameterValue(row, value);
     stageResize(parameter, value);
   });
   return row;
@@ -505,9 +566,13 @@ function renderParameters(values: Parameter[]): void {
     row.input.min = String(parameter.min);
     row.input.max = String(parameter.max);
     row.input.step = String(parameter.step);
-    row.input.value = String(parameter.value);
-    row.output.htmlFor.value = id;
-    showParameterValue(row, parameter.value, parameter.unit);
+    const value = drafts.get(parameter.key) ?? parameter.value;
+    row.input.value = String(value);
+    row.number.min = lengthInput(parameter.min, lengthUnit);
+    row.number.max = lengthInput(parameter.max, lengthUnit);
+    row.number.setAttribute('aria-label', `${parameter.label} value (${lengthUnit})`);
+    row.unit.textContent = lengthUnit;
+    showParameterValue(row, value);
   });
   message(element('parameters-empty'), values.length ? '' : 'Custom plans have no sliders. Revise by prompt with a model connected, or submit an updated plan from OpenCode.');
 }
@@ -552,19 +617,25 @@ bedSize.addEventListener('change', () => {
   setPreviewOptions();
 });
 
-function renderExports(record: Design): void {
-  element('exports-empty').hidden = true;
-  element('exports').hidden = false;
-  renderBedFit();
-  element('model-dimensions').replaceChildren(...record.dimensions.map((value, index) => {
+function renderExtents(dimensions: Design['dimensions']): void {
+  const extents = element('model-dimensions');
+  extents.setAttribute('aria-label', `Model extents in ${lengthUnit === 'mm' ? 'millimeters' : 'inches'}`);
+  extents.replaceChildren(...dimensions.map((value, index) => {
     const item = document.createElement('div');
     const axis = document.createElement('dt');
     axis.textContent = 'XYZ'[index];
     const length = document.createElement('dd');
-    length.textContent = `${measurement.format(value)} mm`;
+    length.textContent = `${formatLength(value, lengthUnit)} ${lengthUnit}`;
     item.append(axis, length);
     return item;
   }));
+}
+
+function renderExports(record: Design): void {
+  element('exports-empty').hidden = true;
+  element('exports').hidden = false;
+  renderBedFit();
+  renderExtents(record.dimensions);
   const links: HTMLAnchorElement[] = [];
   const errors: string[] = [];
   for (const [key, label, description] of exportFormats) {
@@ -602,7 +673,7 @@ async function showPreview(record: Design, reset: boolean): Promise<void> {
     if (version === previewVersion) {
       fitScene = viewer.fitScene;
       fitTitle.textContent = fitScene?.title ?? '';
-      fitInstructions.textContent = fitScene?.instructions ?? '';
+      fitInstructions.textContent = formatFitNote(fitScene?.instructions ?? '', lengthUnit);
       renderFit();
       setPreviewOptions();
       setPreviewState('ready', 'Model ready');
@@ -620,7 +691,7 @@ function showDesign(record: Design, reset: boolean): void {
   element('design-title').textContent = record.name;
   viewport.dataset.revision = record.revision;
   prompt.placeholder = 'Describe what you want to change…';
-  element('prompt-hint').textContent = 'Continues this design';
+  renderPromptHint();
   renderParameters(record.parameters);
   renderParts(record);
   renderExports(record);
@@ -821,6 +892,36 @@ async function restoreRevision(revision: string): Promise<void> {
   }
 }
 
+function renderPromptHint(): void {
+  element('prompt-hint').textContent = design ? `Continues this design · ${lengthUnit}` : `Include sizes in ${lengthUnit}`;
+}
+
+function renderUnits(): void {
+  unitsSwitch.value = lengthUnit;
+  renderPromptHint();
+  for (const option of bedSize.options) {
+    const size = formatLength(Number(option.value), lengthUnit);
+    option.textContent = `${size} × ${size} ${lengthUnit}`;
+  }
+  renderPegControls();
+  showPegHeight(pegHeightMm);
+  if (fitScene) {
+    fitInstructions.textContent = formatFitNote(fitScene.instructions, lengthUnit);
+    renderFit();
+  }
+  if (design) {
+    renderParameters(design.parameters);
+    renderExtents(design.dimensions);
+  }
+}
+
+unitsSwitch.addEventListener('change', () => {
+  lengthUnit = unitsSwitch.value === 'in' ? 'in' : 'mm';
+  try { localStorage.setItem(unitsKey, lengthUnit); }
+  catch { /* The preference still applies for this page. */ }
+  renderUnits();
+});
+renderUnits();
 setPreviewOptions();
 void loadExamples();
 void loadModels();
