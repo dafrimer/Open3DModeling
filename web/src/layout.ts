@@ -23,7 +23,12 @@ export const layout = `
         <button id="tab-build" type="button" role="tab" aria-selected="false" aria-controls="build-panel" tabindex="-1" data-mode="build">${icon(download, 16)} Build it</button>
       </div>
     </nav>
-    <span class="topbar-note"><span></span> CAD workspace</span>
+    <div class="units-switch">
+      <select id="measurement-units" aria-label="Measurement units">
+        <option value="mm">Metric (mm)</option>
+        <option value="in">Imperial (in)</option>
+      </select>
+    </div>
   </header>
   <main class="layout">
     <aside class="conversation" aria-labelledby="conversation-heading">
@@ -115,7 +120,7 @@ export const layout = `
               <p class="control-note">The part stays fixed. Drag and release the test objects; they collide with the CAD surface, including holes. Drag empty space to orbit.</p>
               <div id="sandbox-pegs" class="preview-controls" hidden>
                 <label class="bed-size">Hole target <select id="peg-target"></select></label>
-                <label class="bed-size">Peg diameter (mm) <input id="peg-diameter" type="number" step="any" required /></label>
+                <label class="bed-size"><span id="peg-diameter-label">Peg diameter (mm)</span><input id="peg-diameter" type="number" step="any" required /></label>
                 <button type="button" class="action-button" id="peg-drop">Drop test peg</button>
               </div>
               <div class="try-actions">
