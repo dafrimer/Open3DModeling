@@ -258,7 +258,7 @@ h1, h2, h3, p { margin: 0; }
 .action-button:hover:not(:disabled), .action-button[aria-pressed="true"] { background: #e4e9fc; }
 .action-button:disabled { opacity: .6; }
 .bed-size { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
-.bed-size select { min-height: 33px; width: 100%; padding: 4px 7px; border: 1px solid #d5ddef; border-radius: 7px; background: #fafbfe; color: inherit; }
+.bed-size :is(select, input) { min-height: 33px; width: 100%; padding: 4px 7px; border: 1px solid #d5ddef; border-radius: 7px; background: #fafbfe; color: inherit; }
 .fit-status { margin: 6px 0 12px; color: #306650; font-size: 11px; line-height: 1.4; }
 .fit-status[data-fits="false"] { color: #a42a43; }
 .control-note, .panel-note { color: var(--muted); font-size: 11px; line-height: 1.45; }

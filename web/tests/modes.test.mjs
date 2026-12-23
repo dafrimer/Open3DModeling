@@ -183,6 +183,80 @@ test('the cable fit stops at rigid contact and scrubbing cannot force it to seat
   });
 });
 
+async function makeOrganizer(page) {
+  const box = (mode, origin, size) => ({ mode, shape: 'box', origin, size });
+  const response = await page.request.post(`${base}/api/plan`, { data: {
+    name: 'Desk organizer', fixture: null,
+    operations: [box('add', [0, 0, 0], [96, 65, 36]), box('cut', [-1, -1, 13], [98, 39, 24]),
+      box('cut', [4, 4, 4], [88, 30, 34]),
+      ...[20, 48, 76].map((x) => ({ mode: 'cut', shape: 'cylinder_z', origin: [x - 6, 46, 4], size: [12, 12, 33] }))],
+  } });
+  assert.equal(response.status(), 201, await response.text());
+  const record = await response.json();
+  assert.equal(record.scene, undefined, 'this is an existing-style custom revision with no guided scene');
+  await page.goto(`${base}/?revision=${record.revision}`);
+  await page.getByRole('status').filter({ hasText: /^Model ready$/ }).waitFor();
+  await page.getByRole('tab', { name: 'Try it' }).click();
+  await page.getByRole('button', { name: 'Open physics sandbox' }).click();
+  return record;
+}
+
+test('sandbox tests pen fit in the concave mesh without changing the saved CAD', async () => {
+  await usingBrowser({}, async (page) => {
+    const record = await makeOrganizer(page);
+    const target = page.getByLabel('Hole target');
+    const diameter = page.getByLabel('Peg diameter (mm)');
+    const drop = page.getByRole('button', { name: 'Drop test peg' });
+    const result = page.getByRole('status').filter({ hasText: /^Peg bottom:/ });
+    await target.selectOption({ label: 'Cut 2 · 12 mm' });
+    assert.equal(await diameter.inputValue(), '11');
+    await drop.click();
+    await result.waitFor();
+    const inserted = Number((await result.textContent()).match(/([\d.]+) mm/)[1]);
+    assert(Math.abs(inserted - 4) < 1, `11 mm peg should reach the bottom, not rest on the rim: ${inserted} mm`);
+    await diameter.fill('14');
+    await drop.click();
+    await result.waitFor();
+    const blocked = Number((await result.textContent()).match(/([\d.]+) mm/)[1]);
+    assert(Math.abs(blocked - 36) < 1, `14 mm peg should stop at the rim: ${blocked} mm`);
+    await page.getByRole('button', { name: 'Reset sandbox' }).click();
+    await result.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Add ball' }).click();
+    await page.getByText('At rest. Drag an object to move it again.', { exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Build it' }).click();
+    await download(page, '3MF', 'custom.3mf');
+    assert.equal(new URL(page.url()).searchParams.get('revision'), record.revision);
+  });
+});
+
+test('a requested model scene adds test objects to the same physics sandbox', async () => {
+  await usingBrowser({}, async (page) => {
+    await page.route('**/api/prompt-engine', (route) => route.fulfill({ json: { provider: 'openrouter', model: 'test-model' } }));
+    let calls = 0;
+    await page.route('**/api/design/*/sandbox', (route) => {
+      calls++;
+      assert.deepEqual(route.request().postDataJSON(), { goal: 'Try a pen and a small eraser' });
+      return route.fulfill({ json: {
+        title: 'Pen and eraser fit', instructions: 'Drop the peg into the left well and the box into the tray.',
+        props: [{ shape: 'peg', position: [20 / 96, 0.2], size: [11, 11, 48] },
+          { shape: 'box', position: [0.5, 0.7], size: [14, 8, 7] }],
+      } });
+    });
+    await makeOrganizer(page);
+    assert.equal(calls, 0, 'opening the sandbox must not make a paid call');
+    const canvas = page.locator('#viewport canvas');
+    await nextPaint(page);
+    const empty = await previewImage(canvas);
+    await page.getByLabel('Test goal (optional)', { exact: true }).fill('Try a pen and a small eraser');
+    await page.getByRole('button', { name: 'Generate test scene' }).click();
+    await page.getByRole('heading', { name: 'Pen and eraser fit' }).waitFor();
+    await page.getByText('At rest. Drag an object to move it again.', { exact: true }).waitFor();
+    await nextPaint(page);
+    assert(!(await previewImage(canvas)).equals(empty), 'the planned props must render in the live scene');
+    assert.equal(calls, 1);
+  });
+});
+
 test('exports remain usable without WebGL', async () => {
   await usingBrowser({ noWebGL: true }, async (page) => {
     await generate(page, 'build a drywall patch clip');

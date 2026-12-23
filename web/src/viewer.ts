@@ -1,13 +1,15 @@
 import {
-  Box3, DirectionalLight, GridHelper, Group, HemisphereLight, Material, Mesh, MeshBasicMaterial,
+  Box3, BoxGeometry, CylinderGeometry, DirectionalLight, GridHelper, Group, HemisphereLight, Material, MathUtils, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, NeutralToneMapping, Object3D, PerspectiveCamera, Plane, PlaneGeometry, PropertyBinding,
-  Raycaster, Scene, Texture, Vector2, Vector3, WebGLRenderer,
+  Raycaster, Scene, SphereGeometry, Texture, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { artifactUrl } from './api';
-import type { Design, FitScene } from './api';
+import type { Design, FitScene, SandboxProp } from './api';
 import type { PhysicsCommand, PhysicsEvent } from './physics-worker';
+import { triangleMesh } from './sandbox-geometry';
+import type { PegTarget } from './sandbox-geometry';
 
 export interface PreviewOptions {
   section: number;
@@ -33,8 +35,15 @@ interface Model {
   fit?: { scene: FitScene; part: ModelPart; approach: Vector3 };
 }
 
+interface Sandbox {
+  group: Group;
+  props: Map<number, Mesh>;
+  bounds: Box3;
+}
+
 const defaultView = new Vector3(1.3, 0.92, 1.45).normalize();
 const printView = new Vector3(0.7, 1.5, 1.1).normalize();
+const sandboxView = new Vector3(0.7, 1.55, 1.65).normalize();
 const fullPreview: PreviewOptions = { section: 100, exploded: false, hideReferences: false, bedSize: 0, fit: false };
 const bedWidth = 1.45;
 const dropHeight = 0.5;
@@ -78,6 +87,7 @@ export class CadViewer {
   private readonly dragPoint = new Vector3();
   private dragPointer: number | undefined;
   private physics: Worker | undefined;
+  private sandbox: Sandbox | undefined;
   private model: Model | undefined;
   private fetchModel: AbortController | undefined;
   private options = fullPreview;
@@ -166,7 +176,8 @@ export class CadViewer {
       const fitFov = Math.atan(Math.tan(halfFov) * Math.min(this.viewportAspect, 1));
       distance = radius * 1.13 / Math.sin(fitFov);
     }
-    this.camera.position.copy(this.controls.target).addScaledVector(this.options.bedSize ? printView : defaultView, distance);
+    const direction = this.sandbox ? sandboxView : this.options.bedSize ? printView : defaultView;
+    this.camera.position.copy(this.controls.target).addScaledVector(direction, distance);
     this.controls.update();
     this.render();
   }
@@ -345,31 +356,143 @@ export class CadViewer {
         vertices[offset++] = vertex.z;
       }
     }
+    this.bodyOffset.copy(model.root.position).sub(center);
+    this.startWorker({ type: 'start', center, vertices, dropHeight }, [vertices.buffer], () => {
+      this.previewBounds.max.y += dropHeight;
+      this.reset();
+      onReady();
+    }, onMotion, onError);
+  }
+
+  startSandbox(onReady: () => void, onMotion: (moving: boolean) => void, onError: (message: string) => void): void {
+    const model = this.model;
+    if (!model) return;
+    const meshes = model.parts.filter((part) => !part.reference).flatMap(({ group }) => group.children as Mesh[]);
+    model.root.updateMatrixWorld(true);
+    const { vertices, indices } = triangleMesh(meshes);
+    const group = new Group();
+    this.sandbox = { group, props: new Map(), bounds: this.previewBounds.clone() };
+    this.scene.add(group);
+    this.startWorker({ type: 'start-sandbox', vertices, indices }, [vertices.buffer, indices.buffer], () => {
+      this.previewBounds.max.y += 0.68;
+      this.reset();
+      onReady();
+    }, onMotion, onError);
+  }
+
+  sandboxPeg(id: number, target: PegTarget, diameter: number): void {
+    if (!this.model || !this.sandbox) return;
+    const root = this.model.root;
+    const scale = root.scale.x * 0.001;
+    const radius = diameter * scale / 2;
+    const halfHeight = Math.min(80, target.diameter * 4) * scale / 2;
+    const center = new Vector3(root.position.x + target.x * scale,
+      this.sandbox.bounds.max.y + halfHeight + 0.07, root.position.z + target.z * scale);
+    this.spawnProp(id, 'peg', center, radius, halfHeight);
+  }
+
+  sandboxBall(id: number): void {
+    if (!this.sandbox) return;
+    const { min, max } = this.sandbox.bounds;
+    const offset = -id - 1;
+    const center = new Vector3(min.x + (max.x - min.x) * (0.25 + 0.25 * (offset % 3)),
+      max.y + 0.24 + 0.15 * Math.floor(offset / 3), MathUtils.lerp(min.z, max.z, 0.65));
+    this.spawnProp(id, 'ball', center, 0.065, 0.065);
+  }
+
+  sandboxSuggested(props: readonly SandboxProp[]): void {
+    if (!this.model || !this.sandbox) return;
+    const scale = this.model.root.scale.x * 0.001;
+    const { min, max } = this.sandbox.bounds;
+    const stage: Array<{ center: Vector3; radius: number; height: number; depth: number }> = [];
+    props.forEach(({ shape, position, size }, index) => {
+      const radius = size[0] * scale / 2;
+      const depth = size[1] * scale / 2;
+      const height = size[2] * scale / 2;
+      const center = new Vector3(MathUtils.lerp(min.x, max.x, position[0]), max.y + height + 0.07,
+        MathUtils.lerp(min.z, max.z, position[1]));
+      for (const prior of stage) {
+        if (Math.abs(center.x - prior.center.x) < radius + prior.radius && Math.abs(center.z - prior.center.z) < depth + prior.depth) {
+          center.y = Math.max(center.y, prior.center.y + prior.height + height + 0.05);
+        }
+      }
+      stage.push({ center, radius, height, depth });
+      this.spawnProp(20 + index, shape, center, radius, height, depth);
+    });
+    const point = new Vector3();
+    for (const { center, radius, height, depth } of stage) {
+      this.previewBounds.expandByPoint(point.set(center.x - radius, center.y - height, center.z - depth));
+      this.previewBounds.expandByPoint(point.set(center.x + radius, center.y + height, center.z + depth));
+    }
+    this.reset();
+  }
+
+  sandboxBottom(id: number): number | undefined {
+    const prop = this.sandbox?.props.get(id);
+    if (!this.model || !prop) return undefined;
+    return Math.max(0, (prop.position.y - prop.userData.halfHeight) / (this.model.root.scale.x * 0.001));
+  }
+
+  resetSandbox(): void {
+    if (!this.sandbox) return;
+    this.endDrag();
+    this.sendPhysics({ type: 'reset' });
+    release(this.sandbox.group);
+    this.sandbox.group.clear();
+    this.sandbox.props.clear();
+    if (this.model) this.updatePreview(this.model, true);
+    this.previewBounds.max.y += 0.68;
+    this.reset();
+  }
+
+  private spawnProp(id: number, shape: SandboxProp['shape'], center: Vector3, radius: number, halfHeight: number, halfDepth = radius): void {
+    const sandbox = this.sandbox;
+    if (!sandbox) return;
+    const previous = sandbox.props.get(id);
+    if (previous) {
+      this.endDrag();
+      sandbox.group.remove(previous);
+      release(previous);
+    }
+    const geometry = shape === 'ball' ? new SphereGeometry(radius, 24, 16) : shape === 'peg'
+      ? new CylinderGeometry(radius, radius, halfHeight * 2, 32) : new BoxGeometry(radius * 2, halfHeight * 2, halfDepth * 2);
+    const colors = [0xc86128, 0x167f71, 0xca416d];
+    const prop = new Mesh(geometry, new MeshStandardMaterial({ color: colors[(Math.abs(id) - 1) % colors.length], roughness: 0.6 }));
+    prop.userData = { id, halfHeight };
+    prop.position.copy(center);
+    sandbox.props.set(id, prop);
+    sandbox.group.add(prop);
+    this.sendPhysics({ type: 'spawn', id, shape, center, radius, halfHeight, halfDepth });
+    this.render();
+  }
+
+  private startWorker(command: PhysicsCommand, transfer: Transferable[], onReady: () => void,
+    onMotion: (moving: boolean) => void, onError: (message: string) => void): void {
     const worker = new Worker(new URL('./physics-worker.ts', import.meta.url), { type: 'module' });
     this.physics = worker;
-    this.bodyOffset.copy(model.root.position).sub(center);
     worker.onmessage = ({ data }: MessageEvent<PhysicsEvent>) => {
       if (this.physics !== worker) return;
       if (data.type === 'error') {
         onError(data.message);
       } else if (data.type === 'ready') {
-        this.previewBounds.max.y += dropHeight;
-        this.reset();
         onReady();
       } else if (data.type === 'moving' || data.type === 'settled') {
         onMotion(data.type === 'moving');
       } else if (data.type === 'pose') {
-        const { position, quaternion } = model.root;
+        const object = data.id === undefined ? this.model?.root : this.sandbox?.props.get(data.id);
+        if (!object) return;
+        const { position, quaternion } = object;
         const { x, y, z, w } = data.rotation;
         quaternion.set(x, y, z, w);
-        position.copy(this.bodyOffset).applyQuaternion(quaternion).add(data.position);
+        if (data.id === undefined) position.copy(this.bodyOffset).applyQuaternion(quaternion).add(data.position);
+        else position.copy(data.position);
         this.render();
       }
     };
     worker.onerror = ({ message }) => {
       if (this.physics === worker) onError(message || 'The physics worker did not load.');
     };
-    worker.postMessage({ type: 'start', center, vertices, dropHeight } satisfies PhysicsCommand, [vertices.buffer]);
+    worker.postMessage(command, transfer);
   }
 
   private sendPhysics(command: PhysicsCommand): void { this.physics?.postMessage(command); }
@@ -381,10 +504,15 @@ export class CadViewer {
   }
 
   stopPhysics(): void {
-    if (!this.physics) return;
-    this.physics.terminate();
+    if (!this.physics && !this.sandbox) return;
+    this.physics?.terminate();
     this.physics = undefined;
     this.endDrag();
+    if (this.sandbox) {
+      this.scene.remove(this.sandbox.group);
+      release(this.sandbox.group);
+      this.sandbox = undefined;
+    }
     if (this.model) this.updatePreview(this.model, true);
   }
 
@@ -397,7 +525,7 @@ export class CadViewer {
   private grab = (event: PointerEvent): void => {
     if (!this.physics || !this.model || !event.isPrimary || event.button !== 0 || this.dragPointer !== undefined) return;
     this.aim(event);
-    const targets = this.model.parts.filter((part) => !part.reference).map((part) => part.group);
+    const targets = this.sandbox?.group.children ?? this.model.parts.filter((part) => !part.reference).map((part) => part.group);
     const hit = this.ray.intersectObjects(targets)[0];
     if (!hit) return;
     event.preventDefault();
@@ -406,7 +534,7 @@ export class CadViewer {
     this.controls.enabled = false;
     this.renderer.domElement.setPointerCapture(event.pointerId);
     this.dragPlane.setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(this.dragPoint), hit.point);
-    this.sendPhysics({ type: 'grab', point: hit.point });
+    this.sendPhysics({ type: 'grab', point: hit.point, id: this.sandbox ? hit.object.userData.id : undefined });
     this.render();
   };
 

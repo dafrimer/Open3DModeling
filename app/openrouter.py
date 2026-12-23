@@ -1,9 +1,9 @@
-"""One OpenRouter completion selects a recipe or returns a validated CAD plan."""
+"""OpenRouter completions for CAD plans and interactive test setups."""
 
 import asyncio
 import json
 import logging
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 
 import httpx
 from fastapi import HTTPException
@@ -11,6 +11,7 @@ from pydantic import Field, FiniteFloat, model_validator
 
 from .designs import DESIGNS
 from .plans import Plan, StrictModel
+from .sandbox import SCENE_INSTRUCTIONS, SandboxScene
 
 LOG = logging.getLogger(__name__)
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -58,6 +59,8 @@ def portable_schema(value):
 
 
 SCHEMA = portable_schema(Proposal.model_json_schema())
+SCENE_SCHEMA = portable_schema(SandboxScene.model_json_schema())
+Output = TypeVar("Output", bound=StrictModel)
 RECIPES = json.dumps({
     kind: {"name": design.name, "geometry": design.summary, "parameters": [
         p.describe(p.value) for p in design.parameters
@@ -88,31 +91,56 @@ class OpenRouter:
         self._lock = asyncio.Lock()
 
     async def propose(self, prompt: str, parent: dict | None) -> Proposal:
-        if self._lock.locked():
-            raise HTTPException(429, "The prompt model is busy. Try again when it finishes.", headers={"Retry-After": "2"})
         current = None if parent is None else {
             "kind": parent["kind"],
             "parameters_mm": {p["key"]: p["value"] for p in parent["parameters"]},
             "plan": parent.get("plan"),
         }
+        return await self._complete(
+            Proposal, SCHEMA, "cad_proposal", INSTRUCTIONS, {"request": prompt, "current_design": current},
+            max_tokens=2400, invalid="CAD plan",
+        )
+
+    async def sandbox(self, goal: str, design: dict) -> SandboxScene:
+        setup = await self._complete(
+            SandboxScene, SCENE_SCHEMA, "sandbox_scene", SCENE_INSTRUCTIONS,
+            {"goal": goal, "design": {
+                "name": design["name"],
+                "kind": design["kind"],
+                "summary": design["summary"],
+                "dimensions_mm": design["dimensions"],
+                "parameters_mm": {p["key"]: p["value"] for p in design["parameters"]},
+                "plan": design.get("plan"),
+                "guided_fit": design.get("scene"),
+            }}, max_tokens=1200, invalid="test scene",
+        )
+        if any(max(prop.size) > max(design["dimensions"]) for prop in setup.props):
+            raise HTTPException(502, "The model proposed a test object larger than the design. Ask for smaller test objects.")
+        return setup
+
+    async def _complete(
+        self, output: type[Output], schema: dict, name: str, instructions: str, request: dict, *, max_tokens: int, invalid: str,
+    ) -> Output:
+        if self._lock.locked():
+            raise HTTPException(429, "The prompt model is busy. Try again when it finishes.", headers={"Retry-After": "2"})
         async with self._lock:
             try:
                 async with httpx.AsyncClient(timeout=30, transport=self._transport) as http:
                     response = await http.post(URL, headers={"Authorization": f"Bearer {self._key}"}, json={
                         "model": self.model,
-                        "max_tokens": 2400,
+                        "max_tokens": max_tokens,
                         "provider": {"require_parameters": True},
                         "messages": [
-                            {"role": "system", "content": INSTRUCTIONS},
-                            {"role": "user", "content": json.dumps({"request": prompt, "current_design": current})},
+                            {"role": "system", "content": instructions},
+                            {"role": "user", "content": json.dumps(request)},
                         ],
                         "response_format": {"type": "json_schema", "json_schema": {
-                            "name": "cad_proposal", "strict": True, "schema": SCHEMA,
+                            "name": name, "strict": True, "schema": schema,
                         }},
                     })
                     response.raise_for_status()
             except httpx.TimeoutException as error:
-                raise HTTPException(504, "The prompt model timed out. Try a shorter prompt or use a starter part.") from error
+                raise HTTPException(504, "The prompt model timed out. Try a shorter request.") from error
             except httpx.HTTPStatusError as error:
                 status = error.response.status_code
                 LOG.warning("OpenRouter request failed with status %d", status)
@@ -120,13 +148,13 @@ class OpenRouter:
                     raise HTTPException(503, "OpenRouter could not use the configured model. Ask the administrator to check the model, key, and credits.") from error
                 if status == 429:
                     raise HTTPException(503, "OpenRouter is rate-limiting this deployment. Try again shortly.") from error
-                raise HTTPException(502, "OpenRouter could not generate a design. Try again or use a starter part.") from error
+                raise HTTPException(502, "OpenRouter could not complete the request. Try again.") from error
             except httpx.RequestError as error:
                 raise HTTPException(502, "The studio could not reach OpenRouter. Ask the administrator to check outbound connectivity.") from error
         try:
             choice = response.json()["choices"][0]
             if choice["finish_reason"] != "stop" or not isinstance(choice["message"]["content"], str):
-                raise ValueError("The provider returned no complete plan.")
-            return Proposal.model_validate_json(choice["message"]["content"])
+                raise ValueError("The provider did not complete the response.")
+            return output.model_validate_json(choice["message"]["content"])
         except (ValueError, KeyError, IndexError, TypeError) as error:
-            raise HTTPException(502, "The prompt model did not return a valid CAD plan. Try describing a simpler part.") from error
+            raise HTTPException(502, f"The prompt model did not return a valid {invalid}. Try a simpler request.") from error
