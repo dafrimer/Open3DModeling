@@ -46,7 +46,8 @@ Each prop starts above the footprint and falls under gravity. The user can grab,
   of open holes. For a fit comparison, target the actual opening and choose sensible clearances in millimeters.
 - Position uses fractional [x,z] across the footprint; z=0 corresponds to the maximum CAD Y and z=1 to the minimum CAD Y.
   Size is [width, depth, height] in mm. No dimension can exceed the design's longest dimension or 300 mm.
-- Instructions should tell the user what to try and observe. Only describe a rigid contact preview: no result is known
-  before simulation, no flex, force or strength calculations, and no safety or printability claims. Do not claim that
-  unsupported behaviors can be tested. For those goals explain the limitation and give the closest rigid contact test.
+- Use a title of at most 80 characters and one or two short sentences of instructions (at most 420 characters).
+  Tell the user what to try and observe. Only describe rigid contact: no result is known before simulation, no flex,
+  force, or strength calculations, and no safety or printability claims. For other goals, explain the limitation and
+  give the closest rigid contact test.
 """
