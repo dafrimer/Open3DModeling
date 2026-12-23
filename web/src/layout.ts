@@ -30,7 +30,7 @@ export const layout = `
       <div class="rail-header">
         <p class="eyebrow">Design assistant</p>
         <h1 id="conversation-heading">From prompt to part</h1>
-        <p>Describe a part and the dimensions that matter. Then refine it by chatting or adjusting the model.</p>
+        <p id="prompt-engine" role="status">Checking what this studio can build…</p>
       </div>
       <div id="conversation-log" class="conversation-log" role="log" aria-label="Design conversation" hidden></div>
       <div class="rail-bottom">
@@ -42,7 +42,7 @@ export const layout = `
         <form id="design-form" class="composer">
           <label for="prompt" class="eyebrow">Design prompt</label>
           <div class="prompt-field">
-            <textarea id="prompt" name="prompt" rows="3" required placeholder="Describe a part to make…"></textarea>
+            <textarea id="prompt" name="prompt" rows="3" maxlength="600" required placeholder="Describe a part to make…"></textarea>
             <div class="prompt-footer">
               <span id="prompt-hint">Include sizes in mm</span>
               <button id="submit-prompt" class="submit-button" type="submit"><span id="submit-label">Generate</span>${icon('<path d="M4 12h15m-6-6 6 6-6 6"/>', 16)}</button>
@@ -96,14 +96,33 @@ export const layout = `
           </div>
         </section>
         <section id="try-panel" role="tabpanel" aria-labelledby="tab-try" tabindex="0" hidden>
-          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Try the design</h2><p>Inspect fit or run a rigid-body drop.</p></div></div>
+          <div class="inspector-header"><span class="section-icon">${icon(layers, 18)}</span><div><h2>Try the design</h2><p>See how the part goes into place.</p></div></div>
           <div id="try-empty" class="empty-panel">
             <p>Generate a design before trying it.</p>
             <button type="button" class="text-button" data-generate-design>Go to design prompt</button>
           </div>
           <fieldset id="preview-controls" class="preview-controls" disabled hidden>
             <legend class="sr-only">Preview controls</legend>
-            <div class="physics-actions">
+            <div id="fit-scene" class="fit-scene" hidden>
+              <div>
+                <p class="eyebrow">Fit scene</p>
+                <h3 id="fit-title"></h3>
+              </div>
+              <p id="fit-instructions" class="control-note"></p>
+              <div class="try-actions">
+                <button type="button" class="action-button fit-play" id="fit-play">Play fit</button>
+                <button type="button" class="text-button" id="fit-reset" disabled>Reset fit</button>
+              </div>
+              <div class="parameter-row fit-scrubber">
+                <div class="parameter-heading"><label for="fit-progress">Fit progress</label><output id="fit-progress-value" for="fit-progress" aria-live="off">0%</output></div>
+                <input id="fit-progress" type="range" min="0" max="1" step="any" value="0" aria-valuetext="0%" aria-describedby="fit-instructions" />
+              </div>
+              <p id="fit-result" class="fit-result" role="status" hidden></p>
+              <p class="control-note">Rigid fit only. This does not predict flex, stress, or load capacity.</p>
+            </div>
+            <p id="fit-unavailable" class="empty-panel" hidden>No installation scene is available for this revision. You can still inspect its geometry or run a drop test.</p>
+            <div class="try-actions">
+              <button type="button" class="action-button" id="inspect-toggle" aria-controls="fit-controls fit-scene" hidden>Inspect geometry</button>
               <button type="button" class="action-button" id="physics-toggle" aria-pressed="false">Drop test</button>
               <button type="button" class="text-button" id="physics-reset" hidden>Reset drop</button>
             </div>
@@ -111,7 +130,7 @@ export const layout = `
             <p id="physics-note" class="control-note" hidden>Approximate collisions only. The preview does not model flex or stress.</p>
             <p id="physics-error" class="inline-error" role="alert" hidden></p>
             <fieldset id="fit-controls" class="preview-controls">
-              <legend class="sr-only">Fit controls</legend>
+              <legend class="sr-only">Geometry inspection</legend>
               <div class="parameter-row">
                 <div class="parameter-heading"><label for="section-slider">Section height</label><output id="section-value" for="section-slider">Full model</output></div>
                 <input id="section-slider" type="range" min="0" max="100" step="1" value="100" aria-describedby="section-description" />

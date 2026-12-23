@@ -6,7 +6,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { artifactUrl } from './api';
-import type { Design } from './api';
+import type { Design, FitScene } from './api';
 import type { PhysicsCommand, PhysicsEvent } from './physics-worker';
 
 export interface PreviewOptions {
@@ -14,6 +14,7 @@ export interface PreviewOptions {
   exploded: boolean;
   hideReferences: boolean;
   bedSize: number;
+  fit: boolean;
 }
 
 interface ModelPart {
@@ -29,11 +30,12 @@ interface Model {
   materials: Set<Material>;
   bounds: Box3;
   printableBounds: Box3;
+  fit?: { scene: FitScene; part: ModelPart; approach: Vector3 };
 }
 
 const defaultView = new Vector3(1.3, 0.92, 1.45).normalize();
 const printView = new Vector3(0.7, 1.5, 1.1).normalize();
-const fullPreview: PreviewOptions = { section: 100, exploded: false, hideReferences: false, bedSize: 0 };
+const fullPreview: PreviewOptions = { section: 100, exploded: false, hideReferences: false, bedSize: 0, fit: false };
 const bedWidth = 1.45;
 const dropHeight = 0.5;
 
@@ -79,6 +81,7 @@ export class CadViewer {
   private model: Model | undefined;
   private fetchModel: AbortController | undefined;
   private options = fullPreview;
+  private fitProgress = 0;
   private viewportAspect = 1;
   private frameQueued = false;
 
@@ -274,11 +277,18 @@ export class CadViewer {
       const printableBounds = new Box3();
       for (const part of parts) if (!part.reference) printableBounds.union(part.bounds);
       const firstModel = !this.model;
+      const scene = design.scene;
+      const movingIndex = scene ? names.get(scene.part) : undefined;
+      const movingPart = movingIndex === undefined ? undefined : groups.get(movingIndex);
+      const fit = scene && movingPart ? {
+        scene, part: movingPart, approach: new Vector3(...scene.approach).multiplyScalar(0.001),
+      } : undefined;
       this.clear();
-      this.model = { root, parts, materials, bounds, printableBounds };
+      this.fitProgress = 0;
+      this.model = { root, parts, materials, bounds, printableBounds, fit };
       this.scene.add(root);
       this.updatePreview(this.model, true);
-      if (resetView || firstModel || this.options.bedSize) this.reset();
+      if (resetView || firstModel || this.options.bedSize || (this.options.fit && fit)) this.reset();
     } catch (error) {
       if (signal.aborted) return;
       this.clear();
@@ -291,12 +301,23 @@ export class CadViewer {
   setOptions(options: PreviewOptions): void {
     const previous = this.options;
     const bedChanged = options.bedSize !== previous.bedSize;
-    const layoutChanged = bedChanged || options.exploded !== previous.exploded || options.hideReferences !== previous.hideReferences;
+    const fitChanged = !!this.model?.fit && options.fit !== previous.fit;
+    const layoutChanged = bedChanged || fitChanged || options.exploded !== previous.exploded || options.hideReferences !== previous.hideReferences;
     this.options = options;
     if (this.model && (layoutChanged || options.section !== previous.section)) {
       this.updatePreview(this.model, layoutChanged);
-      if (bedChanged) this.reset();
+      if (bedChanged || fitChanged) this.reset();
     }
+  }
+
+  get fitScene(): FitScene | undefined { return this.model?.fit?.scene; }
+
+  setFitProgress(progress: number): void {
+    const fit = this.model?.fit;
+    if (!fit || !this.options.fit || progress === this.fitProgress) return;
+    this.fitProgress = progress;
+    fit.part.group.position.copy(fit.approach).multiplyScalar(1 - progress);
+    this.render();
   }
 
   startPhysics(onReady: () => void, onMotion: (moving: boolean) => void, onError: (message: string) => void): void {
@@ -418,9 +439,10 @@ export class CadViewer {
     this.render();
   }
 
-  private layoutParts({ root, parts, bounds, printableBounds }: Model): void {
+  private layoutParts({ root, parts, bounds, printableBounds, fit }: Model): void {
     const { exploded, hideReferences, bedSize } = this.options;
-    const activeBounds = bedSize ? printableBounds : bounds;
+    const activeFit = this.options.fit ? fit : undefined;
+    const activeBounds = (bedSize || hideReferences) && !printableBounds.isEmpty() ? printableBounds : bounds;
     const size = activeBounds.getSize(new Vector3());
     const scale = bedSize ? bedWidth * 1000 / bedSize : 1 / Math.max(size.x, size.y, size.z);
     const center = activeBounds.getCenter(new Vector3());
@@ -446,21 +468,31 @@ export class CadViewer {
     }
     let index = 0;
     this.previewBounds.makeEmpty();
-    for (const { group, bounds, named } of parts) {
+    for (const part of parts) {
+      const { group, bounds, named } = part;
       group.position.set(0, 0, 0);
       if (!group.visible) continue;
-      if (spread && named) {
-        const angle = 2 * Math.PI * index++ / visibleNamed;
-        bounds.getCenter(direction).sub(center);
-        if (direction.lengthSq() * scale * scale < 0.0004) {
-          group.position.set(Math.cos(angle), 0.25, Math.sin(angle)).setLength(0.27 / scale);
-        } else {
-          group.position.copy(direction).setLength(0.25 / scale);
-          group.position.x += Math.cos(angle) * 0.06 / scale;
-          group.position.z += Math.sin(angle) * 0.06 / scale;
+      if (activeFit?.part === part) {
+        group.position.copy(activeFit.approach).multiplyScalar(1 - this.fitProgress);
+        // Frame the complete sweep, not just the current pose.
+        const remaining = 1 - activeFit.scene.limit;
+        nextBounds.copy(bounds).translate(activeFit.approach);
+        nextBounds.min.min(direction.copy(bounds.min).addScaledVector(activeFit.approach, remaining));
+        nextBounds.max.max(direction.copy(bounds.max).addScaledVector(activeFit.approach, remaining));
+      } else {
+        if (spread && named) {
+          const angle = 2 * Math.PI * index++ / visibleNamed;
+          bounds.getCenter(direction).sub(center);
+          if (direction.lengthSq() * scale * scale < 0.0004) {
+            group.position.set(Math.cos(angle), 0.25, Math.sin(angle)).setLength(0.27 / scale);
+          } else {
+            group.position.copy(direction).setLength(0.25 / scale);
+            group.position.x += Math.cos(angle) * 0.06 / scale;
+            group.position.z += Math.sin(angle) * 0.06 / scale;
+          }
         }
+        nextBounds.copy(bounds).translate(group.position);
       }
-      nextBounds.copy(bounds).translate(group.position);
       nextBounds.min.multiplyScalar(scale).add(root.position);
       nextBounds.max.multiplyScalar(scale).add(root.position);
       this.previewBounds.union(nextBounds);

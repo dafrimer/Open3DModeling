@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .designs import DESIGNS, parameters_for, parse_prompt
 from .geometry import FILE_TYPES, export_design
+from .openrouter import DEFAULT_MODEL, OpenRouter
+from .plans import Plan, export_plan
 
 LOG = logging.getLogger(__name__)
 Prompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
@@ -54,27 +57,43 @@ class Revisions:
             raise HTTPException(422, str(e)) from e
         if parameters == prior:
             return parent
+        design = DESIGNS[kind]
+        return self._publish(
+            kind, design.name, design.summary, [p.describe(parameters[p.key]) for p in design.parameters],
+            lambda staging: export_design(staging, kind, design.name, parameters),
+        )
+
+    def build_plan(self, plan: Plan) -> dict:
+        return self._publish(
+            "custom", plan.name, "A single printable CAD solid. Revise it by describing the change, then verify the fit on a physical test piece.",
+            [], lambda staging: export_plan(staging, plan), plan=plan,
+        )
+
+    def _publish(
+        self, kind: str, name: str, summary: str, parameters: list[dict], export: Callable[[Path], dict], *, plan: Plan | None = None,
+    ) -> dict:
         if not self.build_lock.acquire(blocking=False):
             raise HTTPException(429, "Another model is generating. Try again when it finishes.", headers={"Retry-After": "1"})
         try:
             if sum(p.is_dir() for p in self.directory.iterdir() if not p.name.startswith(".")) >= self.limit:
                 raise HTTPException(507, "Model storage is full. Ask the administrator to archive old revisions.")
-            design = DESIGNS[kind]
             revision = str(uuid4())
             with TemporaryDirectory(prefix=".build-", dir=self.directory) as path:
                 # Rename a child so TemporaryDirectory still owns its cleanup root.
                 staging = Path(path) / "revision"
                 staging.mkdir()
                 try:
-                    geometry = export_design(staging, kind, design.name, parameters)
+                    geometry = export(staging)
                 except ValueError as e:
                     raise HTTPException(422, str(e)) from e
                 model = {
-                    "revision": revision, "kind": kind, "name": design.name, "summary": design.summary,
-                    "parameters": [p.describe(parameters[p.key]) for p in design.parameters],
+                    "revision": revision, "kind": kind, "name": name, "summary": summary,
+                    "parameters": parameters,
                     "files": {ext: f"/api/design/{revision}/files/{ext}" for ext in FILE_TYPES},
                     **geometry,
                 }
+                if plan is not None:
+                    model["plan"] = plan.model_dump()
                 (staging / "revision.json").write_text(json.dumps(model, allow_nan=False), encoding="utf-8")
                 staging.rename(self.directory / revision)
             return model
@@ -88,23 +107,37 @@ class Revisions:
             self.build_lock.release()
 
 
-def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024) -> FastAPI:
+def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, planner: OpenRouter | None = None) -> FastAPI:
     revisions = Revisions(data_dir, revision_limit)
     mcp = FastMCP("Open3DModeling")
+    starter_prompts = {design.prompt.casefold() for design in DESIGNS.values()}
 
     def examples() -> list[dict[str, str]]:
         return [{"id": key, "name": design.name, "prompt": design.prompt} for key, design in DESIGNS.items()]
 
-    def create_model(request: PromptRequest) -> dict:
-        parent = revisions.get(request.revision) if request.revision else None
-        try:
-            kind, changes = parse_prompt(request.prompt, parent["kind"] if parent else None)
-        except ValueError as e:
-            raise HTTPException(422, str(e)) from e
-        return revisions.build(kind, changes, parent)
+    async def create_model(request: PromptRequest) -> dict:
+        parent = await run_in_threadpool(revisions.get, request.revision) if request.revision else None
+        starter = parent is None and request.prompt.casefold() in starter_prompts
+        if planner and not starter:
+            proposal = await planner.propose(request.prompt, parent)
+            if proposal.plan is not None:
+                return await run_in_threadpool(revisions.build_plan, proposal.plan)
+            recipe = proposal.recipe
+            if recipe is None:
+                raise HTTPException(422, proposal.clarification + " Add the missing details to your prompt and resubmit.")
+            kind, changes = recipe.kind, {change.key: change.value for change in recipe.changes}
+        else:
+            previous_kind = parent["kind"] if parent and parent["kind"] in DESIGNS else None
+            try:
+                kind, changes = parse_prompt(request.prompt, previous_kind)
+            except ValueError as e:
+                raise HTTPException(422, str(e)) from e
+        return await run_in_threadpool(revisions.build, kind, changes, parent)
 
     def edit_model(revision: UUID4, request: EditRequest) -> dict:
         parent = revisions.get(revision)
+        if parent["kind"] == "custom":
+            raise HTTPException(422, "Custom plans do not have dimension sliders. Revise the design with a prompt or submit an updated CAD plan.")
         return revisions.build(parent["kind"], request.parameters, parent)
 
     @mcp.tool
@@ -114,9 +147,17 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024) -> 
 
     @mcp.tool
     async def generate_model(prompt: Prompt, revision: UUID4 | None = None) -> dict:
-        """Generate printable CAD from a supported prompt; optionally refine an existing revision."""
+        """Generate printable CAD from a prompt; optionally refine an existing revision. Without a configured prompt model, use a listed recipe or build_cad_plan."""
         try:
-            return await run_in_threadpool(create_model, PromptRequest(prompt=prompt, revision=revision))
+            return await create_model(PromptRequest(prompt=prompt, revision=revision))
+        except HTTPException as e:
+            raise ToolError(e.detail) from e
+
+    @mcp.tool
+    async def build_cad_plan(plan: Plan) -> dict:
+        """Build a custom printable CAD solid directly from Boolean primitives in mm, without calling a hosted model. Include a fit fixture only when relevant. Returns a revision and GLB, STEP, STL, and 3MF URLs."""
+        try:
+            return await run_in_threadpool(revisions.build_plan, plan)
         except HTTPException as e:
             raise ToolError(e.detail) from e
 
@@ -142,8 +183,13 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024) -> 
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @api.get("/api/prompt-engine")
+    def prompt_engine() -> dict[str, str]:
+        return {"provider": "openrouter", "model": planner.model} if planner else {"provider": "recipes"}
+
     api.add_api_route("/api/examples", examples, methods=["GET"])
     api.add_api_route("/api/design", create_model, methods=["POST"], status_code=201)
+    api.add_api_route("/api/plan", revisions.build_plan, methods=["POST"], status_code=201)
     api.add_api_route("/api/design/{revision}", revisions.get, methods=["GET"])
     api.add_api_route("/api/design/{revision}", edit_model, methods=["PATCH"])
 
@@ -161,8 +207,14 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024) -> 
     return api
 
 
+def configured_planner() -> OpenRouter | None:
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    return OpenRouter(key, os.getenv("OPEN3D_PROMPT_MODEL", DEFAULT_MODEL)) if key else None
+
+
 app = create_app(
     Path(os.getenv("OPEN3D_DATA", "data")),
     Path(os.getenv("OPEN3D_STATIC", "web/dist")),
     int(os.getenv("OPEN3D_MAX_REVISIONS", "1024")),
+    planner=configured_planner(),
 )

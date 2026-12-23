@@ -19,6 +19,15 @@ export interface Part {
   reference: boolean;
 }
 
+export interface FitScene {
+  title: string;
+  instructions: string;
+  part: string;
+  approach: [number, number, number]; // Starting offset in glTF axes, in mm.
+  limit: number; // Maximum progress; 1 is the authored, seated pose.
+  result: string;
+}
+
 export interface Design {
   revision: string;
   kind: string;
@@ -26,6 +35,7 @@ export interface Design {
   summary: string;
   parameters: Parameter[];
   parts: Part[];
+  scene?: FitScene;
   dimensions: [number, number, number];
   files: Record<'glb' | 'step' | 'stl' | '3mf', string>;
 }
@@ -68,6 +78,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, signal?:
 
 export const api = {
   examples: () => request<Example[]>('/api/examples'),
+  promptEngine: () => request<{ provider: 'recipes' } | { provider: 'openrouter'; model: string }>('/api/prompt-engine'),
   design: (prompt: string, revision?: string) => request<Design>('/api/design', 'POST', { prompt, revision }),
   get: (revision: string) => request<Design>(`/api/design/${encodeURIComponent(revision)}`),
   resize: (revision: string, parameters: Record<string, number>, signal: AbortSignal) =>

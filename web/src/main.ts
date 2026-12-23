@@ -1,5 +1,5 @@
 import { api, artifactUrl } from './api';
-import type { Design, Parameter } from './api';
+import type { Design, FitScene, Parameter } from './api';
 import { assistantIcon, downloadIcon, exampleIcon, layout, partIcon, referenceIcon } from './layout';
 import { CadViewer } from './viewer';
 import './styles.css';
@@ -36,6 +36,15 @@ const resizeStatus = element('parameter-status');
 const resizeError = element('parameter-error');
 const retryResize = element<HTMLButtonElement>('retry-parameters');
 const previewControls = element<HTMLFieldSetElement>('preview-controls');
+const fitCard = element('fit-scene');
+const fitTitle = element('fit-title');
+const fitInstructions = element('fit-instructions');
+const fitPlay = element<HTMLButtonElement>('fit-play');
+const fitReset = element<HTMLButtonElement>('fit-reset');
+const fitSlider = element<HTMLInputElement>('fit-progress');
+const fitValue = element<HTMLOutputElement>('fit-progress-value');
+const fitResult = element('fit-result');
+const inspectToggle = element<HTMLButtonElement>('inspect-toggle');
 const fitControls = element<HTMLFieldSetElement>('fit-controls');
 const physicsToggle = element<HTMLButtonElement>('physics-toggle');
 const physicsReset = element<HTMLButtonElement>('physics-reset');
@@ -64,6 +73,11 @@ let previewState: 'empty' | 'loading' | 'ready' | 'error' = 'empty';
 type Mode = 'editor' | 'try' | 'build';
 let mode: Mode = 'editor';
 let physicsState: 'off' | 'loading' | 'running' = 'off';
+let fitScene: FitScene | undefined;
+let inspectGeometry = false;
+let fitProgress = 0;
+let fitFrame: number | undefined;
+const fitDuration = 1800;
 const drafts = new Map<string, number>();
 let resizeVersion = 0;
 let resizeTimer: number | undefined;
@@ -85,6 +99,11 @@ function setAvailability(): void {
   previewControls.hidden = !design;
   previewControls.disabled = previewState !== 'ready';
   element('try-empty').hidden = !!design;
+  fitCard.hidden = !fitScene || inspectGeometry || physicsState !== 'off';
+  element('fit-unavailable').hidden = !!fitScene || previewState !== 'ready' || physicsState !== 'off';
+  inspectToggle.hidden = !fitScene || physicsState !== 'off';
+  inspectToggle.textContent = inspectGeometry ? 'Back to fit scene' : 'Inspect geometry';
+  fitControls.hidden = (!!fitScene && !inspectGeometry) || physicsState !== 'off';
   fitControls.disabled = physicsState !== 'off';
   explode.disabled = (design?.parts.length ?? 0) < 2 || references.checked;
   references.disabled = !design?.parts.some((part) => part.reference);
@@ -113,16 +132,18 @@ function setPreviewState(state: typeof previewState, label: string, error = ''):
 }
 
 function setPreviewOptions(): void {
-  const fitPreview = mode === 'try' && physicsState === 'off';
+  const tryPreview = mode === 'try' && physicsState === 'off';
+  const geometryPreview = tryPreview && (!fitScene || inspectGeometry);
   const height = section.valueAsNumber;
   const description = height === 100 ? 'Full model' : `${height}% height`;
   element<HTMLOutputElement>('section-value').value = description;
   section.setAttribute('aria-valuetext', description);
   viewer?.setOptions({
-    section: fitPreview ? height : 100,
-    exploded: fitPreview && explode.checked && !explode.disabled,
-    hideReferences: mode === 'try' && (!fitPreview || (references.checked && !references.disabled)),
+    section: geometryPreview ? height : 100,
+    exploded: geometryPreview && explode.checked && !explode.disabled,
+    hideReferences: mode === 'try' && (!tryPreview || (geometryPreview && references.checked && !references.disabled)),
     bedSize: mode === 'build' ? Number(bedSize.value) : 0,
+    fit: tryPreview && !!fitScene && !inspectGeometry,
   });
 }
 
@@ -132,8 +153,15 @@ function revealWorkspace(): void {
 
 function selectMode(tab: HTMLButtonElement): void {
   const next = tab.dataset.mode as Mode;
-  if (mode === 'try' && next !== 'try') stopPhysics();
+  const leavingTry = mode === 'try' && next !== 'try';
   mode = next;
+  workspace.dataset.mode = mode;
+  if (leavingTry) {
+    stopPhysics();
+    resetFit();
+    inspectGeometry = false;
+    setAvailability();
+  }
   for (const item of tabs) {
     const selected = tab === item;
     item.setAttribute('aria-selected', String(selected));
@@ -172,6 +200,76 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('[data-generat
   button.addEventListener('click', () => prompt.focus());
 }
 
+function renderFit(): void {
+  const finished = !!fitScene && fitProgress === fitScene.limit;
+  const percent = fitProgress === 1 ? 100 : Math.min(99, Math.round(fitProgress * 100));
+  const value = `${percent}%`;
+  fitSlider.valueAsNumber = fitProgress;
+  if (fitValue.value !== value) {
+    fitSlider.setAttribute('aria-valuetext', value);
+    fitValue.value = value;
+  }
+  const playLabel = fitFrame !== undefined ? 'Pause fit' : finished ? 'Replay fit' : 'Play fit';
+  if (fitPlay.textContent !== playLabel) fitPlay.textContent = playLabel;
+  fitPlay.disabled = fitSlider.disabled = !fitScene?.limit;
+  fitReset.disabled = fitProgress === 0 && fitFrame === undefined;
+  if (finished && fitScene) {
+    const outcome = fitScene.limit === 1 ? 'Seated' : 'Blocked';
+    fitResult.dataset.outcome = outcome.toLowerCase();
+    if (fitResult.hidden) message(fitResult, `${outcome}: ${fitScene.result}`);
+  } else if (!fitResult.hidden) {
+    message(fitResult, '');
+  }
+}
+
+function stopFit(): void {
+  if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
+  fitFrame = undefined;
+}
+
+function setFitProgress(progress: number): void {
+  fitProgress = Math.min(progress, fitScene?.limit ?? 0);
+  viewer?.setFitProgress(fitProgress);
+  renderFit();
+}
+
+function resetFit(): void {
+  stopFit();
+  setFitProgress(0);
+}
+
+function playFit(): void {
+  if (!fitScene || !fitScene.limit) return;
+  if (fitFrame !== undefined) {
+    stopFit();
+    renderFit();
+    return;
+  }
+  if (fitProgress === fitScene.limit) setFitProgress(0);
+  const { limit } = fitScene;
+  const start = performance.now() - fitProgress * fitDuration;
+  const advance = (now: number): void => {
+    const progress = Math.max(0, (now - start) / fitDuration);
+    fitFrame = progress < limit ? requestAnimationFrame(advance) : undefined;
+    setFitProgress(progress);
+  };
+  fitFrame = requestAnimationFrame(advance);
+  renderFit();
+}
+
+fitPlay.addEventListener('click', playFit);
+fitReset.addEventListener('click', resetFit);
+fitSlider.addEventListener('input', () => {
+  stopFit();
+  setFitProgress(fitSlider.valueAsNumber);
+});
+inspectToggle.addEventListener('click', () => {
+  resetFit();
+  inspectGeometry = !inspectGeometry;
+  setAvailability();
+  setPreviewOptions();
+});
+
 function updatePhysicsControls(state: typeof physicsState): void {
   physicsState = state;
   physicsToggle.textContent = state === 'off' ? 'Drop test' : state === 'loading' ? 'Cancel drop' : 'Stop drop test';
@@ -198,6 +296,7 @@ function physicsFailed(detail: string): void {
 function runPhysics(): void {
   if (!viewer || previewState !== 'ready') return;
   message(physicsError, '');
+  resetFit();
   updatePhysicsControls('loading');
   try {
     viewer.startPhysics(
@@ -271,7 +370,7 @@ function renderParameters(values: Parameter[]): void {
     row.output.htmlFor.value = id;
     showParameterValue(row, parameter.value, parameter.unit);
   });
-  message(element('parameters-empty'), values.length ? '' : 'This design has no adjustable dimensions.');
+  message(element('parameters-empty'), values.length ? '' : 'Custom plans have no sliders. Revise by prompt with a model connected, or submit an updated plan from OpenCode.');
 }
 
 function renderParts(record: Design): void {
@@ -348,6 +447,10 @@ function renderExports(record: Design): void {
 
 async function showPreview(record: Design, reset: boolean): Promise<void> {
   stopPhysics();
+  message(physicsError, '');
+  fitScene = undefined;
+  resetFit();
+  inspectGeometry = false;
   const version = ++previewVersion;
   if (!viewer) {
     setPreviewState('error', 'Preview unavailable', viewerUnavailable);
@@ -357,7 +460,14 @@ async function showPreview(record: Design, reset: boolean): Promise<void> {
   setPreviewOptions();
   try {
     await viewer.show(record, reset);
-    if (version === previewVersion) setPreviewState('ready', 'Model ready');
+    if (version === previewVersion) {
+      fitScene = viewer.fitScene;
+      fitTitle.textContent = fitScene?.title ?? '';
+      fitInstructions.textContent = fitScene?.instructions ?? '';
+      renderFit();
+      setPreviewOptions();
+      setPreviewState('ready', 'Model ready');
+    }
   } catch (error) {
     if (version === previewVersion) setPreviewState('error', 'Preview unavailable', errorText(error));
   }
@@ -440,24 +550,22 @@ function appendMessage(role: 'user' | 'assistant', text: string, title?: string)
   return item;
 }
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const text = prompt.value.trim();
+async function submitPrompt(text: string, startFresh = false): Promise<void> {
   if (!text || promptBusy) return;
   const errorNode = element('design-error');
   message(errorNode, '');
-  setPromptBusy(true, design ? 'Revising…' : 'Generating…');
+  setPromptBusy(true, design && !startFresh ? 'Revising…' : 'Generating…');
   const userMessage = appendMessage('user', text);
   try {
     if (!(await saveParameters())) {
-      throw new Error('The dimension changes could not be saved. Correct or retry them in Editor before revising.');
+      throw new Error('The dimension changes could not be saved. Correct or retry them in Editor before continuing.');
     }
-    const previous = design;
-    if (!previous) setPreviewState('loading', 'Generating design…');
+    const previous = startFresh ? undefined : design;
+    if (!design) setPreviewState('loading', 'Generating design…');
     const record = await api.design(text, previous?.revision);
     showDesign(record, !previous || previous.kind !== record.kind);
     appendMessage('assistant', record.summary, record.name);
-    prompt.value = '';
+    if (!startFresh) prompt.value = '';
     revealWorkspace();
   } catch (error) {
     userMessage.remove();
@@ -467,6 +575,11 @@ form.addEventListener('submit', async (event) => {
   } finally {
     setPromptBusy(false);
   }
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submitPrompt(prompt.value.trim());
 });
 prompt.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
@@ -488,17 +601,24 @@ async function loadExamples(): Promise<void> {
       title.textContent = example.name;
       button.append(title);
       button.insertAdjacentHTML('beforeend', exampleIcon);
-      button.addEventListener('click', () => {
-        if (promptBusy) return;
-        prompt.value = example.prompt;
-        message(element('design-error'), '');
-        prompt.focus();
-      });
+      button.addEventListener('click', () => { void submitPrompt(example.prompt, true); });
       return button;
     }));
     message(status, examples.length ? '' : 'No starter prompts are available.');
   } catch (error) {
     message(status, `Could not load starter prompts: ${errorText(error)}`);
+  }
+}
+
+async function loadPromptEngine(): Promise<void> {
+  const status = element('prompt-engine');
+  try {
+    const engine = await api.promptEngine();
+    status.textContent = engine.provider === 'openrouter'
+      ? `Free-form prompts go to OpenRouter (${engine.model}). Starter parts run locally.`
+      : 'Built-in prompts only. Choose a starter part, or use OpenCode via MCP for custom plans.';
+  } catch (error) {
+    status.textContent = `Could not check the prompt engine: ${errorText(error)}`;
   }
 }
 
@@ -520,5 +640,6 @@ async function restoreRevision(revision: string): Promise<void> {
 
 setPreviewOptions();
 void loadExamples();
+void loadPromptEngine();
 const revision = new URLSearchParams(window.location.search).get('revision');
 if (revision) void restoreRevision(revision);

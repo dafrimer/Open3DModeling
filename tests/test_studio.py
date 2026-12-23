@@ -8,8 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, MockTransport, ReadTimeout, Response
 
+from app.openrouter import DEFAULT_MODEL, OpenRouter
 from app.server import create_app
 
 
@@ -52,7 +53,7 @@ def closed_mesh_extents(raw):
 @pytest.mark.parametrize("prompt,kind,param,value,refs", [
     ("build a drywall patch clip", "drywall-clip", "board", 12.7, 2),
     ("make a cable clip for an 8 mm cable", "cable-clip", "diameter", 8, 1),
-    ("make a 40 mm wide right-angle mounting bracket", "mounting-bracket", "width", 40, 0),
+    ("make a 40 mm wide right-angle mounting bracket", "mounting-bracket", "width", 40, 1),
 ])
 def test_prompt_to_manifold_print_exports(api, prompt, kind, param, value, refs):
     model = make(api, prompt)
@@ -63,6 +64,13 @@ def test_prompt_to_manifold_print_exports(api, prompt, kind, param, value, refs)
     assert all(f.status_code == 200 for f in files.values())
     names = {node.get("name") for node in glb_nodes(files["glb"].content)}
     assert {part["name"] for part in model["parts"]} <= names
+    scene = model["scene"]
+    assert scene["part"] in names and any(scene["approach"])
+    if kind == "cable-clip":
+        assert scene["approach"] == pytest.approx([14.8, 0, 0])
+        assert (1 - scene["limit"]) * scene["approach"][0] == pytest.approx(9.47, abs=.05)
+    else:
+        assert scene["limit"] == 1
     assert files["step"].content.startswith(b"ISO-10303-21;")
     assert f'filename="{kind}.stl"' in files["stl"].headers["content-disposition"]
     assert closed_mesh_extents(files["stl"].content) == pytest.approx(model["dimensions"], abs=.04)
@@ -87,6 +95,7 @@ def test_revisions_are_immutable_and_accept_follow_ups(api):
 
 
 def test_rejects_bad_requests_without_publishing_a_revision(api):
+    assert api.get("/api/prompt-engine").json() == {"provider": "recipes"}
     for prompt in ["build a mailbox", "build a drywall patch clip, 100 mm wide", "make a cable clip with 1/0 inch cable", "build a cable clip for a 9 mm object"]:
         result = api.post("/api/design", json={"prompt": prompt})
         assert result.status_code == 422, result.text
@@ -111,8 +120,117 @@ def test_mcp_uses_same_revision_store(tmp_path):
             assert {example["id"] for example in examples.structured_content["result"]} == {"drywall-clip", "cable-clip", "mounting-bracket"}
             model = (await client.call_tool("generate_model", {"prompt": "build a drywall patch clip"})).structured_content
             revised = (await client.call_tool("update_parameters", {"revision": model["revision"], "parameters": {"width": 30}})).structured_content
+            built = (await client.call_tool("build_cad_plan", {"plan": pen_holder()})).structured_content
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as http:
                 assert (await http.get(revised["files"]["glb"])).status_code == 200
+                assert (await http.get(built["files"]["step"])).content.startswith(b"ISO-10303-21;")
+                assert (await http.get(f'/api/design/{built["revision"]}')).json()["name"] == "Three-pen holder"
             assert revised["dimensions"][1] == 30
 
     asyncio.run(workflow())
+
+
+def box(origin, size, mode="add"):
+    return {"mode": mode, "shape": "box", "origin": origin, "size": size}
+
+
+def pen_holder(height=30):
+    return {
+        "name": "Three-pen holder", "fixture": None,
+        "operations": [box([0, 0, 0], [72, 26, height]), *[
+            {"mode": "cut", "shape": "cylinder_z", "origin": [x, 7, 3], "size": [12, 12, height]}
+            for x in (7, 30, 53)
+        ]],
+    }
+
+
+def test_custom_plan_fit_uses_printable_solid_and_fixed_reference(api):
+    plan = {
+        "name": "Test block", "operations": [box([0, 0, 0], [20, 10, 4])],
+        "fixture": {"name": "Counter", "operations": [box([-8, -8, 0], [36, 36, 3])], "approach": [0, 0, 10]},
+    }
+    response = api.post("/api/plan", json=plan)
+    assert response.status_code == 201, response.text
+    model = response.json()
+    assert model["scene"]["part"] == plan["name"]
+    assert model["scene"]["approach"] == [0, 10, 0]
+    assert model["scene"]["limit"] == pytest.approx(.7, abs=.001)
+    assert {"Test block", "Counter"} <= {p.get("name") for p in glb_nodes(api.get(model["files"]["glb"]).content)}
+    assert closed_mesh_extents(api.get(model["files"]["stl"]).content) == pytest.approx([20, 10, 4])
+
+
+def test_invalid_custom_plan_does_not_publish(api, tmp_path):
+    plan = pen_holder()
+    for operations in [
+        [box([0, 0, 0], [1, 1, 1], "cut")],
+        [box([0, 0, 0], [4, 4, 4]), box([-1, -1, -1], [6, 6, 6], "cut")],
+        [box([0, 0, 0], [1, 1, 1]), box([5, 5, 5], [1, 1, 1])],
+        [box([0, 0, 0], [301, 1, 1])],
+        [box([290, 0, 0], [30, 1, 1])],
+        [box([0, 0, 0], [1, 1, 1]) | {"script": "arbitrary text"}],
+    ]:
+        response = api.post("/api/plan", json=plan | {"operations": operations})
+        assert response.status_code == 422, response.text
+    assert not list((tmp_path / "models").iterdir())
+
+
+def model_output(*, recipe=None, plan=None, clarification=""):
+    return Response(200, json={"choices": [{
+        "finish_reason": "stop", "message": {"content": json.dumps({
+            "recipe": recipe, "plan": plan, "clarification": clarification,
+        })},
+    }]})
+
+
+def test_openrouter_builds_novel_parts_and_revises_them(tmp_path):
+    requests = []
+
+    def reply(request):
+        assert request.url.host == "openrouter.ai"
+        assert request.headers["authorization"] == "Bearer test-key"
+        body = json.loads(request.content)
+        assert body["model"] == DEFAULT_MODEL
+        assert body["response_format"]["json_schema"]["strict"] and body["provider"]["require_parameters"]
+        assert not {"tools", "tool_choice"} & body.keys()
+        user = json.loads(body["messages"][-1]["content"])
+        requests.append(user)
+        if user["request"] == "use five-eighths-inch wallboard":
+            return model_output(recipe={"kind": "drywall-clip", "changes": [{"key": "board", "value": 15.875}]})
+        if user["current_design"]:
+            return model_output(plan=pen_holder(35))
+        return model_output(plan=pen_holder())
+
+    planner = OpenRouter("test-key", DEFAULT_MODEL, transport=MockTransport(reply))
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        assert api.get("/api/prompt-engine").json() == {"provider": "openrouter", "model": DEFAULT_MODEL}
+        local = make(api, "Build a drywall patch clip")
+        assert local["kind"] == "drywall-clip" and not requests
+        recipe = make(api, "use five-eighths-inch wallboard", revision=local["revision"])
+        assert dimensions(recipe)["board"] == 15.875 and recipe["revision"] != local["revision"]
+        model = make(api, "Make me a holder for three pens")
+        assert model["kind"] == "custom"
+        assert closed_mesh_extents(api.get(model["files"]["stl"]).content) == pytest.approx([72, 26, 30])
+        updated = make(api, "Make it five millimeters taller", revision=model["revision"])
+        assert updated["dimensions"] == [72, 26, 35]
+        assert requests[-1]["current_design"]["plan"] == pen_holder()
+        assert api.get(f'/api/design/{model["revision"]}').json() == model
+        assert api.patch(f'/api/design/{model["revision"]}', json={"parameters": {"width": 30}}).status_code == 422
+
+
+def provider_timeout(request):
+    raise ReadTimeout("private detail", request=request)
+
+
+@pytest.mark.parametrize("reply,status,detail", [
+    (lambda _: model_output(clarification="What pen diameter should the holder fit?"), 422, "What pen diameter"),
+    (lambda _: model_output(plan=pen_holder() | {"name": ""}), 502, "valid CAD plan"),
+    (lambda _: Response(401, text="upstream response body"), 503, "check the model, key, and credits"),
+    (provider_timeout, 504, "timed out"),
+])
+def test_model_errors_are_actionable_and_do_not_create_revisions(tmp_path, reply, status, detail):
+    planner = OpenRouter("test-key", DEFAULT_MODEL, transport=MockTransport(reply))
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        response = api.post("/api/design", json={"prompt": "Make me a holder for three pens"})
+        assert response.status_code == status and detail in response.json()["detail"]
+        assert "private detail" not in response.text and "upstream response body" not in response.text
+        assert not list((tmp_path / "models").iterdir())
