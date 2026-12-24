@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 282" role="img" aria-labelledby="title desc">
+  <title id="title">Intersection over union on six synthetic grid cells</title>
+  <desc id="desc">Four cells are shared, one belongs only to the reference, and one belongs only to the candidate. The raw intersection over union is four divided by six.</desc>
+  <rect width="760" height="282" rx="16" fill="#f4f7fb"/>
+  <g fill="#182940" font-family="system-ui,sans-serif"><text x="24" y="39" font-size="22" font-weight="bold">Overlap counts shared occupied space</text><text x="24" y="257" font-size="15">Raw IoU = 4 shared ÷ 6 occupied cells. The verifier uses 3D voxels.</text></g>
+  <g stroke="#334b66" stroke-width="2"><path d="M34 81h71v71H34z" fill="#e9bb64"/><path d="M105 81h142v142H105z" fill="#6286b8"/><path d="M247 152h71v71h-71z" fill="#b0daca"/><path d="M176 81v142M105 152h142" fill="none"/><rect x="393" y="88" width="23" height="23" fill="#6286b8"/><rect x="393" y="137" width="23" height="23" fill="#e9bb64"/><rect x="393" y="186" width="23" height="23" fill="#b0daca"/></g>
+  <g fill="#182940" font-family="system-ui,sans-serif" font-size="17"><text x="428" y="106">Both — intersection</text><text x="428" y="155">Reference only — missing</text><text x="428" y="204">Candidate only — excess</text></g>
+</svg>

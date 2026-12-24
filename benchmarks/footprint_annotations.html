@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BenchCAD score-blind tracing</title>
+<style>
+:root { color-scheme: light; font: 16px system-ui, sans-serif; color: #152939; background: #f4f7fa; }
+body { max-width: 1160px; margin: 1.5rem auto; padding: 0 1rem 2rem; }
+h1, h2 { margin-bottom: .35em; } p { max-width: 85ch; } strong { color: #014e58; }
+section { background: white; border: 1px solid #becdd5; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+nav, .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-bottom: .8rem; }
+label { display: inline-flex; align-items: center; gap: .45rem; }
+input, textarea, select, button { font: inherit; } button { padding: .35em .6em; cursor: pointer; }
+button:disabled { cursor: default; } textarea { display: block; width: min(100%, 42rem); }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+figure { margin: 0; } figcaption { margin: .5rem 0; font-weight: 650; }
+canvas { display: block; width: 100%; outline: 1px solid #becdd5; cursor: crosshair; }
+output { display: block; min-height: 1.4em; margin-top: .6em; }
+@media (max-width: 700px) { .tiles { grid-template-columns: 1fr; } }
+</style>
+<body>
+<h1>Trace one corresponding visible opening</h1>
+<p><strong>Private evaluation packet.</strong> Work independently. Do not consult scores, other annotations, CAD plans, or references. Do not redistribute this page or its images. Only the top-right view is shown. No depth inference.</p>
+<section aria-label="Tracing controls">
+<label>Annotator label <input id="annotator" maxlength="64" placeholder="e.g. reader-A" autocomplete="off"></label>
+<p>Find the same visible opening or recess on both images. Click its boundary in order in each panel (3–64 points; the tool closes the polygon). Use more points on curves. Do not invent edges through occlusion. If you cannot trace the same feature in both, <strong>abstain</strong> and say why.</p>
+<nav><label>Card <select id="card"></select></label><button id="back">Previous</button><button id="next">Next</button><span id="progress"></span></nav>
+<div class="tiles">
+  <figure><figcaption>Public view #2</figcaption><canvas id="target" aria-label="Public view tracing surface"></canvas><button id="undo-target">Undo point</button> <button id="clear-target">Clear trace</button></figure>
+  <figure><figcaption>Nominal draft view #2</figcaption><canvas id="draft" aria-label="Draft view tracing surface"></canvas><button id="undo-draft">Undo point</button> <button id="clear-draft">Clear trace</button></figure>
+</div>
+</section>
+<section aria-label="Save annotation">
+<p><label>Feature name <input id="feature" maxlength="64" placeholder="e.g. left recess"></label></p>
+<label for="evidence">Visible correspondence, or reason for abstention</label>
+<textarea id="evidence" rows="2" maxlength="240"></textarea>
+<div class="controls"><button id="save">Save both traces</button><button id="abstain">Abstain on this pair</button><button id="export" disabled>Download annotation JSON</button></div>
+<output id="status" aria-live="polite"></output>
+</section>
+<script>
+"use strict";
+const packet = __ANNOTATION_PACKET__;
+const $ = id => document.getElementById(id);
+const sides = ["target", "draft"];
+const colors = ["#00e6ef", "#f579b8"];
+const entries = Object.create(null);
+let index = 0, points = [[], []], images = [], dirty = false;
+function status(message) { $("status").textContent = message; }
+function paint(i) {
+  const canvas = $(sides[i]), ctx = canvas.getContext("2d"), im = images[i];
+  if (!im?.complete || !im.naturalWidth) return;
+  ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+  const path = points[i].map(([x,y]) => [x*(canvas.width-1), y*(canvas.height-1)]);
+  if (!path.length) return;
+  ctx.beginPath(); path.forEach(([x,y],n) => n ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  if (path.length > 2) ctx.closePath();
+  ctx.lineWidth = 5; ctx.strokeStyle = "#132935"; ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = colors[i]; ctx.stroke();
+  for (const [x,y] of path) { ctx.beginPath(); ctx.arc(x,y,3,0,6.29); ctx.fillStyle = colors[i]; ctx.fill(); }
+}
+function progress() {
+  for (const [i, card] of packet.cards.entries()) $("card").options[i].textContent = card.id + (entries[card.id] ? " ✓" : "");
+  $("progress").textContent = `${Object.keys(entries).length}/${packet.cards.length} saved`;
+  $("export").disabled = dirty || Object.keys(entries).length !== packet.cards.length || !$("annotator").value.trim();
+}
+function show(n) {
+  if (dirty && !confirm("Discard unsaved changes on this card?")) { $("card").selectedIndex = index; return; }
+  index = n; $("card").selectedIndex = index;
+  $("back").disabled = !index; $("next").disabled = index === packet.cards.length - 1;
+  const card = packet.cards[index], saved = entries[card.id], q = saved?.query;
+  $("feature").value = q?.feature || "";
+  $("evidence").value = q?.evidence || saved?.abstention || "";
+  points = q ? [q.target_outline.slice(), q.draft_outline.slice()] : [[], []];
+  images = card.images.map((url,i) => {
+    const im = new Image(), canvas = $(sides[i]);
+    canvas.width = canvas.height = 1;
+    im.onload = () => {
+      if (images[i] !== im) return;
+      canvas.width = im.naturalWidth; canvas.height = im.naturalHeight; paint(i);
+    };
+    im.src = url;
+    return im;
+  });
+  dirty = false;
+  status(saved ? (q ? "Saved traces for this pair." : "Saved abstention for this pair.") : "No annotation saved for this card.");
+  progress();
+}
+function change() { dirty = true; progress(); }
+for (const card of packet.cards) $("card").append(new Option(card.id));
+$("card").addEventListener("change", e => show(e.target.selectedIndex));
+$("back").addEventListener("click", () => show(index-1)); $("next").addEventListener("click", () => show(index+1));
+$("annotator").addEventListener("input", progress);
+for (const field of ["feature", "evidence"]) $(field).addEventListener("input", change);
+for (const [i,side] of sides.entries()) {
+  $(side).addEventListener("pointerup", e => {
+    if (!images[i]?.naturalWidth || points[i].length >= 64) return;
+    const box = $(side).getBoundingClientRect();
+    const clamp = value => Math.max(0, Math.min(1, value));
+    points[i].push([clamp((e.clientX-box.left)/box.width), clamp((e.clientY-box.top)/box.height)]);
+    paint(i); change();
+  });
+  $("undo-"+side).addEventListener("click", () => { points[i].pop(); paint(i); change(); });
+  $("clear-"+side).addEventListener("click", () => { points[i] = []; paint(i); change(); });
+}
+$("save").addEventListener("click", () => {
+  const feature = $("feature").value.trim(), evidence = $("evidence").value.trim();
+  if (points.some(p => p.length < 3) || !feature || !evidence) { status("Supply both traces, a feature name, and a short visible correspondence note."); return; }
+  entries[packet.cards[index].id] = {query: {feature, evidence, target_outline: points[0].slice(), draft_outline: points[1].slice()}};
+  dirty = false; progress(); status("Traces saved. Select the next card.");
+});
+$("abstain").addEventListener("click", () => {
+  const abstention = $("evidence").value.trim();
+  if (!abstention) { status("Enter a reason for abstention before saving."); return; }
+  entries[packet.cards[index].id] = {query: null, abstention};
+  dirty = false; progress(); status("Abstention saved. Select the next card.");
+});
+$("export").addEventListener("click", () => {
+  const annotator = $("annotator").value.trim();
+  const blob = new Blob([JSON.stringify({packet: packet.packet, annotator, entries}, null, 2)+"\n"], {type:"application/json"});
+  const url = URL.createObjectURL(blob), link = document.createElement("a");
+  link.href = url; link.download = "footprint-" + annotator.replace(/[^a-zA-Z0-9_-]/g,"-") + ".json";
+  link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+show(0);
+</script>
+</body>
+</html>

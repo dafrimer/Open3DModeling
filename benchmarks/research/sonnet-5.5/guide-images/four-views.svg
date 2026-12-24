@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 346" role="img" aria-labelledby="title desc">
+  <title id="title">Four views of an invented rectangular block</title>
+  <desc id="desc">Four schematic views of one block. Its top has a round opening, but the top outline alone cannot show whether the void stops or passes through.</desc>
+  <rect width="760" height="346" rx="16" fill="#f4f7fb"/>
+  <g fill="white" stroke="#c3d1e0"><rect x="20" y="55" width="350" height="118" rx="10"/><rect x="390" y="55" width="350" height="118" rx="10"/><rect x="20" y="185" width="350" height="118" rx="10"/><rect x="390" y="185" width="350" height="118" rx="10"/></g>
+  <g fill="#182940" font-family="system-ui,sans-serif"><text x="20" y="34" font-size="22" font-weight="bold">One object, four projections</text><g font-size="15" font-weight="bold"><text x="35" y="80">Top</text><text x="405" y="80">Oblique</text><text x="35" y="210">Front</text><text x="405" y="210">Side</text></g><text x="20" y="330" font-size="15">The rim is visible; the bottom of the void is not established by its outline.</text></g>
+  <g stroke="#284d70" stroke-width="2" stroke-linejoin="round"><rect x="126" y="83" width="145" height="67" fill="#a9d7ed"/><circle cx="183" cy="116" r="17" fill="#25374a"/><path d="M480 105h145v42H480z" fill="#79afcc"/><path d="m625 105 51-28v42l-51 28z" fill="#588cae"/><path d="m480 105 51-28h145l-51 28z" fill="#a9d7ed"/><ellipse cx="560" cy="91" rx="18" ry="7" fill="#25374a"/><rect x="126" y="226" width="145" height="51" fill="#79afcc"/><rect x="531" y="226" width="94" height="51" fill="#588cae"/></g>
+</svg>
