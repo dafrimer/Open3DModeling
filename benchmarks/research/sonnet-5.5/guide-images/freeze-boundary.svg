@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 323" role="img" aria-labelledby="title desc">
+  <title id="title">Candidate generation and the evaluator boundary</title>
+  <desc id="desc">Drawing or views feed the plan and trusted kernel, which makes a draft STEP. Optional inspection feeds a repair, then candidates are frozen. Only the evaluator combines frozen submissions with the private reference and grading pose.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0l10 5-10 5z" fill="#334b66"/></marker></defs>
+  <rect width="760" height="323" rx="16" fill="#f4f7fb"/>
+  <rect x="533" y="48" width="208" height="250" rx="12" fill="#f3ead4"/>
+  <path d="M523 51v248" stroke="#aa7933" stroke-width="2" stroke-dasharray="5 6"/>
+  <g stroke="#334b66" stroke-width="1.5" fill="white"><rect x="20" y="76" width="136" height="54" rx="8"/><rect x="188" y="76" width="140" height="54" rx="8"/><rect x="360" y="76" width="136" height="54" rx="8"/><rect x="360" y="156" width="136" height="50" rx="8"/><rect x="360" y="232" width="136" height="55" rx="8" fill="#d7ebf6"/><rect x="548" y="156" width="177" height="50" rx="8"/><rect x="548" y="232" width="177" height="55" rx="8"/></g>
+  <g fill="none" stroke="#334b66" stroke-width="2" marker-end="url(#arrow)"><path d="M157 103h29"/><path d="M329 103h29"/><path d="M428 131v23"/><path d="M428 207v23"/><path d="M496 103h13v146h-11"/><path d="M497 266h49"/><path d="M636 207v23"/></g>
+  <g fill="#182940" font-family="system-ui,sans-serif" font-size="15" text-anchor="middle"><text x="20" y="32" font-size="22" font-weight="bold" text-anchor="start">Submit first, score second</text><text x="637" y="76" font-weight="bold">Evaluator only</text><text x="88" y="99">T1 drawing or</text><text x="88" y="118">T3 views</text><text x="258" y="99">Plan + trusted</text><text x="258" y="118">CAD kernel</text><text x="428" y="109">Draft STEP</text><text x="428" y="177">Optional</text><text x="428" y="195">review &amp; repair</text><text x="428" y="254" font-weight="bold">Freeze</text><text x="426" y="275">draft / repair</text><text x="636" y="177">Reference STEP</text><text x="636" y="195">and grading pose</text><text x="636" y="266" font-weight="bold">BenchCAD scoring</text></g>
+</svg>

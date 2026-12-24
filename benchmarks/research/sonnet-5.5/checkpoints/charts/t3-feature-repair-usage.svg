@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="380" viewBox="0 0 1134 380" fill="#15263a" role="img">
+<title>T3 repair usage by case</title>
+<style>
+    text { font: 14px system-ui, sans-serif; }
+    .title { font-size: 26px; font-weight: 700; }
+    .subtitle, .note { fill: #46576b; }
+    .heading, .case { font-weight: 650; }
+    .tick-label, .note { font-size: 12px; }
+    .value { font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .grid { stroke: #d9e2eb; }
+    .zero { stroke: #708398; stroke-width: 1.25; }
+</style>
+<rect x="0" y="0" width="1134" height="380" fill="#ffffff"/>
+<text x="28" y="41" class="title" text-anchor="start">T3 repair usage by case</text>
+<text x="28" y="68" class="subtitle" text-anchor="start">Repair usage for each arm, with the feature-selection call shown separately.</text>
+<rect x="28" y="90" width="12" height="10" fill="#215f9b"/>
+<text x="47" y="100" class="" text-anchor="start">Plain repair</text>
+<rect x="270" y="90" width="12" height="10" fill="#00755f"/>
+<text x="289" y="100" class="" text-anchor="start">Feature repair</text>
+<rect x="512" y="90" width="12" height="10" fill="#78428b"/>
+<text x="531" y="100" class="" text-anchor="start">Feature selection</text>
+<text x="28" y="168" class="heading" text-anchor="start">Case</text>
+<line x1="28" y1="180" x2="1106" y2="180" class="grid"/>
+<line x1="28" y1="246" x2="1106" y2="246" class="grid"/>
+<line x1="28" y1="312" x2="1106" y2="312" class="grid"/>
+<text x="28" y="218" class="case" text-anchor="start">T3 / case 1</text>
+<text x="28" y="284" class="case" text-anchor="start">T3 / case 2</text>
+<text x="28" y="338" class="note" text-anchor="start">A dot marks a recorded zero. Unknown usage has no plotted mark.</text>
+<text x="28" y="360" class="note" text-anchor="start">Feature workflow usage is feature selection plus feature repair; elapsed time excludes local tool time.</text>
+<text x="178" y="132" class="heading" text-anchor="start">Elapsed (seconds)</text>
+<text x="186" y="168" class="tick-label" text-anchor="middle">0</text>
+<line x1="186" y1="180" x2="186" y2="312" class="zero"/>
+<text x="276.5" y="168" class="tick-label" text-anchor="middle">5</text>
+<line x1="276.5" y1="180" x2="276.5" y2="312" class="grid"/>
+<text x="367" y="168" class="tick-label" text-anchor="middle">10</text>
+<line x1="367" y1="180" x2="367" y2="312" class="grid"/>
+<text x="457.5" y="168" class="tick-label" text-anchor="middle">15</text>
+<line x1="457.5" y1="180" x2="457.5" y2="312" class="grid"/>
+<text x="548" y="168" class="tick-label" text-anchor="middle">20</text>
+<line x1="548" y1="180" x2="548" y2="312" class="grid"/>
+<rect x="186" y="189" width="249.056" height="10" fill="#215f9b"/>
+<text x="626" y="198" class="value" text-anchor="end" fill="#215f9b">13.76</text>
+<rect x="186" y="208" width="150.646" height="10" fill="#00755f"/>
+<text x="626" y="217" class="value" text-anchor="end" fill="#00755f">8.323</text>
+<rect x="186" y="227" width="153.941" height="10" fill="#78428b"/>
+<text x="626" y="236" class="value" text-anchor="end" fill="#78428b">8.505</text>
+<rect x="186" y="255" width="257.798" height="10" fill="#215f9b"/>
+<text x="626" y="264" class="value" text-anchor="end" fill="#215f9b">14.24</text>
+<rect x="186" y="274" width="216.15" height="10" fill="#00755f"/>
+<text x="626" y="283" class="value" text-anchor="end" fill="#00755f">11.94</text>
+<rect x="186" y="293" width="134.012" height="10" fill="#78428b"/>
+<text x="626" y="302" class="value" text-anchor="end" fill="#78428b">7.404</text>
+<text x="654" y="132" class="heading" text-anchor="start">Reported credits</text>
+<text x="662" y="168" class="tick-label" text-anchor="middle">0</text>
+<line x1="662" y1="180" x2="662" y2="312" class="zero"/>
+<text x="752.5" y="168" class="tick-label" text-anchor="middle">1</text>
+<line x1="752.5" y1="180" x2="752.5" y2="312" class="grid"/>
+<text x="843" y="168" class="tick-label" text-anchor="middle">2</text>
+<line x1="843" y1="180" x2="843" y2="312" class="grid"/>
+<text x="933.5" y="168" class="tick-label" text-anchor="middle">3</text>
+<line x1="933.5" y1="180" x2="933.5" y2="312" class="grid"/>
+<text x="1024" y="168" class="tick-label" text-anchor="middle">4</text>
+<line x1="1024" y1="180" x2="1024" y2="312" class="grid"/>
+<rect x="662" y="189" width="188.767" height="10" fill="#215f9b"/>
+<text x="1102" y="198" class="value" text-anchor="end" fill="#215f9b">2.086</text>
+<rect x="662" y="208" width="172.341" height="10" fill="#00755f"/>
+<text x="1102" y="217" class="value" text-anchor="end" fill="#00755f">1.904</text>
+<rect x="662" y="227" width="206.209" height="10" fill="#78428b"/>
+<text x="1102" y="236" class="value" text-anchor="end" fill="#78428b">2.279</text>
+<rect x="662" y="255" width="323.519" height="10" fill="#215f9b"/>
+<text x="1102" y="264" class="value" text-anchor="end" fill="#215f9b">3.575</text>
+<rect x="662" y="274" width="345.33" height="10" fill="#00755f"/>
+<text x="1102" y="283" class="value" text-anchor="end" fill="#00755f">3.816</text>
+<rect x="662" y="293" width="190.779" height="10" fill="#78428b"/>
+<text x="1102" y="302" class="value" text-anchor="end" fill="#78428b">2.108</text>
+</svg>

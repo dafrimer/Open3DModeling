@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "case": "T3 / case 1",
+      "baseline": {"score": 0.05, "corrected_overlap": 0, "valid_step": true},
+      "plain": {"score": 0.05, "corrected_overlap": 0, "valid_step": true, "seconds": 13.76, "credits": 2.08582},
+      "feature": {"score": 0.05, "corrected_overlap": 0, "valid_step": true, "seconds": 8.323, "credits": 1.90432},
+      "probe": {"seconds": 8.505, "credits": 2.27855}
+    },
+    {
+      "case": "T3 / case 2",
+      "baseline": {"score": 0.05, "corrected_overlap": 0, "valid_step": true},
+      "plain": {"score": 0.05, "corrected_overlap": 0, "valid_step": true, "seconds": 14.243, "credits": 3.5748},
+      "feature": {"score": 0.05, "corrected_overlap": 0, "valid_step": true, "seconds": 11.942, "credits": 3.8158},
+      "probe": {"seconds": 7.404, "credits": 2.10805}
+    }
+  ]
+}
