@@ -259,6 +259,28 @@ def test_openrouter_builds_novel_parts_and_revises_them(tmp_path):
         assert api.patch(f'/api/design/{model["revision"]}', json={"parameters": {"width": 30}}).status_code == 422
 
 
+def test_unsupported_moving_assembly_returns_the_model_explanation(tmp_path):
+    prompt = "a small robotic arm that fits on a desk with 6 DOF"
+    clarification = (
+        "A working six-axis arm needs several separate links and rotary joints. The studio currently exports one "
+        "connected solid at a time, so a single export would freeze all six axes rather than model their motion. "
+        "I can start with one printable component: would you like the desk base, a link, or the end-effector mount?"
+    )
+    assert len(clarification) > 280  # The former limit rejected this otherwise valid response.
+
+    def reply(request):
+        user = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        assert user == {"request": prompt, "current_design": None}
+        return model_output(clarification=clarification)
+
+    planner = OpenRouter("test-key", DEFAULT_MODEL, transport=MockTransport(reply))
+    with TestClient(create_app(tmp_path / "models", tmp_path, planner=planner)) as api:
+        response = api.post("/api/design", json={"prompt": prompt})
+        assert response.status_code == 422
+        assert response.json()["detail"] == clarification
+        assert not list((tmp_path / "models").iterdir())
+
+
 def test_sandbox_without_provider_stays_manual(api):
     part = api.post("/api/plan", json=pen_holder()).json()
     for payload in ({}, {"model": DEFAULT_MODEL}):
@@ -354,6 +376,7 @@ def provider_timeout(request):
 @pytest.mark.parametrize("reply,status,detail", [
     (lambda _: model_output(clarification="What pen diameter should the holder fit?"), 422, "What pen diameter"),
     (lambda _: model_output(plan=pen_holder() | {"name": ""}), 502, "valid CAD plan"),
+    (lambda _: model_output(clarification="a" * 1201), 502, "valid CAD plan"),
     (lambda _: Response(401, text="upstream response body"), 503, "check the model, key, and credits"),
     (provider_timeout, 504, "timed out"),
 ])

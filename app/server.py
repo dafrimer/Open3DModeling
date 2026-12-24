@@ -128,7 +128,7 @@ def create_app(data_dir: Path, static_dir: Path, revision_limit: int = 1024, *, 
                 return await run_in_threadpool(revisions.build_plan, proposal.plan)
             recipe = proposal.recipe
             if recipe is None:
-                raise HTTPException(422, proposal.clarification + " Add the missing details to your prompt and resubmit.")
+                raise HTTPException(422, proposal.clarification)
             kind, changes = recipe.kind, {change.key: change.value for change in recipe.changes}
         else:
             previous_kind = parent["kind"] if parent and parent["kind"] in DESIGNS else None
