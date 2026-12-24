@@ -41,7 +41,10 @@ class Recipe(StrictModel):
 class Proposal(StrictModel):
     recipe: Recipe | None
     plan: Plan | None
-    clarification: Annotated[str, Field(max_length=280)]
+    clarification: Annotated[str, Field(
+        max_length=1200,
+        description="One to three short sentences asking for a missing detail or explaining the modeling limit and what can be built instead. Empty when returning CAD.",
+    )]
 
     @model_validator(mode="after")
     def one_outcome(self):
@@ -52,11 +55,14 @@ class Proposal(StrictModel):
 
 def portable_schema(value):
     # Provider grammars don't consistently implement numeric or length bounds.
-    # Keep the shape strict there and enforce all constraints in Pydantic locally.
+    # Keep the shape strict, state text limits in prose, and enforce bounds locally.
     if isinstance(value, dict):
-        return {key: portable_schema(item) for key, item in value.items() if key not in {
+        schema = {key: portable_schema(item) for key, item in value.items() if key not in {
             "minimum", "maximum", "minItems", "maxItems", "minLength", "maxLength", "pattern",
         }}
+        if "maxLength" in value:
+            schema["description"] = f"{schema.get('description', '')} At most {value['maxLength']} characters.".strip()
+        return schema
     if isinstance(value, list):
         return [portable_schema(item) for item in value]
     return value
@@ -82,7 +88,9 @@ Choose exactly one outcome; fill the other two fields with null (recipe/plan) or
   If a meaningful reference object is requested (e.g. the board a clip fits onto), optionally include it as one fixture solid.
   Design it at its intended position and give a 1–120 mm offset from which the part approaches along one axis.
 - If you cannot meet an essential dimension, feature, or safety constraint, or if you need a critical measurement,
-  ask one short question or explain the limitation in clarification. Don't substitute a different object or silently drop features.
+  respond with a short clarification. Moving assemblies with independent joints cannot be exported as one connected solid.
+  When motion is essential, explain that limit and ask which individual part to design first. Don't substitute a static model
+  for a moving one or silently drop features.
 Available recipes (all dimensions in mm):
 """ + RECIPES
 

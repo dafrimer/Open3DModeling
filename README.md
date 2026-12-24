@@ -18,7 +18,7 @@ Enter a prompt or pick a built-in example:
 
 Choose **Metric (mm)** or **Imperial (in)** in the toolbar. This changes dimensions, editable values, fit measurements, and print-bed labels in your browser. The preference is saved locally. Prompts can use explicit units either way; API and CAD export units do not change.
 
-Without a prompt-model key, the browser uses the three built-in recipes. To generate a different shape, enable OpenRouter below or use an MCP client. Custom plans are bounded to one connected solid built by adding or subtracting boxes and axis-aligned cylinders. The studio validates and exports the CAD itself; it never runs model-generated code.
+Without a prompt-model key, the browser uses the three built-in recipes. To generate a different shape, enable OpenRouter below or use an MCP client. Custom plans are bounded to one connected solid built by adding or subtracting boxes and axis-aligned cylinders. The studio validates and exports the CAD itself; it never runs model-generated code. If your design needs separately moving joints (for example, a six-axis robot arm), design each printable component separately. The studio does not assemble or simulate articulated joints.
 
 ## Run locally
 
