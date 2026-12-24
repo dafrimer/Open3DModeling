@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from build123d.topology.shape_core import Shape
 
 SCHEMA = cast(dict, APP_SCHEMA)
-DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
+DEFAULT_MODEL = "openai/gpt-6.2-sol"
 DEFAULT_MAX_TOKENS = 2400
 TASKS = {
     "t1_drawing2part": ("T1", "Reconstruct the part in millimeters from the drawing and its dimensioned views."),
@@ -656,7 +656,7 @@ def main() -> None:
     parser.add_argument("--benchcad", required=True, type=lambda s: Path(s).resolve(), help="BenchCAD v2.1 Git checkout")
     parser.add_argument("--scorer-python", required=True, type=lambda s: Path(s).absolute(),
                         help="Python from the separate BenchCAD scoring environment")
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="OpenRouter model ID (default: %(default)s)")
     parser.add_argument("--max-tokens", default=DEFAULT_MAX_TOKENS, type=int, help="Completion budget including reasoning")
     parser.add_argument("--provider", help="Allow only this OpenRouter provider slug, with fallback disabled")
     parser.add_argument("--effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max"),

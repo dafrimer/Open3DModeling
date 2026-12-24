@@ -32,7 +32,7 @@ def test_paired_trials_send_kernel_evidence_only_to_the_feedback_branch(tmp_path
 
     def reply(request):
         payload = json.loads(request.content)
-        assert payload["model"] == "anthropic/claude-sonnet-5.5"
+        assert payload["model"] == "openai/gpt-6.2-sol"
         assert "REFERENCE_ONLY_SENTINEL" not in request.content.decode()
         assert "secret.step" not in request.content.decode()
         sent.append(payload["messages"][-1]["content"])

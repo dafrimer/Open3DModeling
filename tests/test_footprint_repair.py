@@ -63,11 +63,11 @@ def test_repair_pair_shares_hypothesis_and_only_sends_actionable_measurement(tmp
     monkeypatch.setattr(trial, "_call", model)
     monkeypatch.setattr(trial, "check_footprint", measure)
     output = tmp_path / "run"
-    trial.run_pair(case, output, model="gpt-6.2-sol", effort="high")
+    trial.run_pair(case, output, model="claude-sonnet-5.5", effort="high")
     row = json.loads((output / "freeze.json").read_text())
-    assert (row["model"], row["effort"]) == ("github-copilot/gpt-6.2-sol", "high")
+    assert (row["model"], row["effort"]) == ("github-copilot/claude-sonnet-5.5", "high")
     assert set(calls) == {"baseline", "probe", "plain", "feature"}
-    assert all(v[4:] == ("gpt-6.2-sol", "high") for v in calls.values())
+    assert all(v[4:] == ("claude-sonnet-5.5", "high") for v in calls.values())
     a, b = calls["plain"], calls["feature"]
     assert a[:2] == b[:2] and '"feature":"Opening"' in a[2]
     if verdict == "contradicted":
