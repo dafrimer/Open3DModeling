@@ -21,7 +21,8 @@ from benchmarks.benchcad import BenchCAD, Case, TASKS, render_views
 from benchmarks.check_feature import FeatureQuery, check_feature
 from benchmarks.checkpoint_profiles import ProfilePlan, compile_plan, proposal_schema
 
-_MODEL = "claude-sonnet-5.5"
+_MODEL = "gpt-6.2-sol"
+_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _ARMS = ("plain", "feature")
 _PROBE = (
     "Using only the supplied public views and draft, choose one visible opening, recess, or gap that is likely missing or "
@@ -146,7 +147,7 @@ def _inline(node: Any, definitions: dict) -> Any:
     return node
 
 
-def run_pair(case_dir: Path, draft: Path, run: Path) -> None:
+def run_pair(case_dir: Path, draft: Path, run: Path, *, model: str = _MODEL, effort: str = "medium") -> None:
     _stage(case_dir, draft, run)
     solid, = import_step(run / "draft.step").solids()
     images = {name: run / name for name in ("public-views.png", "draft-views.png")}
@@ -155,7 +156,8 @@ def run_pair(case_dir: Path, draft: Path, run: Path) -> None:
     plan = json.dumps(_read(run / "draft-plan.json"), separators=(",", ":"))
     probe, probe_meta = _model_call(run / "probe", FeatureQuery.model_json_schema(),
                                     "You select one checkable visible CAD feature. Use only the supplied artifacts.",
-                                    target + "\n" + _PROBE + "\nFrozen draft plan:\n" + plan, images)
+                                    target + "\n" + _PROBE + "\nFrozen draft plan:\n" + plan, images,
+                                    model=model, effort=effort)
     tool_start = perf_counter()
     report = None
     if probe is not None:
@@ -184,7 +186,7 @@ def run_pair(case_dir: Path, draft: Path, run: Path) -> None:
             if overlay.is_file():
                 attachments = {**images, "feature-overlay.png": overlay}
         output = run / arm
-        data, row = _model_call(output, schema, _REPAIR_SYSTEM, prompt, attachments)
+        data, row = _model_call(output, schema, _REPAIR_SYSTEM, prompt, attachments, model=model, effort=effort)
         row.update(arm=arm, valid_step=False, geometry_evidence=arm == "feature" and report is not None)
         if data is not None:
             try:
@@ -242,6 +244,8 @@ def main() -> None:
     run.add_argument("case", type=Path)
     run.add_argument("draft", type=Path)
     run.add_argument("output", type=Path)
+    run.add_argument("--model", default=_MODEL, help="GitHub Copilot model ID (default: %(default)s)")
+    run.add_argument("--effort", choices=_EFFORTS, default="medium")
     grade = ops.add_parser("grade")
     grade.add_argument("case", type=Path)
     grade.add_argument("output", type=Path)
@@ -250,7 +254,7 @@ def main() -> None:
     grade.add_argument("--scorer-python", type=Path, required=True)
     args = cli.parse_args()
     if args.op == "run":
-        run_pair(args.case, args.draft, args.output)
+        run_pair(args.case, args.draft, args.output, model=args.model, effort=args.effort)
     else:
         grade_pair(BenchCAD(args.benchcad.resolve(), args.scorer_python.absolute()), args.case, args.output, args.draft_grade)
 

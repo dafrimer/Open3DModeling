@@ -20,7 +20,9 @@ from pydantic import ValidationError
 from benchmarks.benchcad import BenchCAD, Case, TASKS, render_views
 from benchmarks.check_footprint import FootprintQuery, check_footprint
 from benchmarks.checkpoint_profiles import ProfilePlan, compile_plan, proposal_schema
-from benchmarks.feature_repair import _ARMS, _MODEL, _REPAIR, _REPAIR_SYSTEM, _inline, _model_call, _read, _sha, _stage, _write
+from benchmarks.feature_repair import (
+    _ARMS, _EFFORTS, _MODEL, _REPAIR, _REPAIR_SYSTEM, _inline, _model_call, _read, _sha, _stage, _write,
+)
 
 _TARGET = TASKS["t3_part2step"][1]
 _PUBLIC_BORDER = 4  # BenchCAD envs/common/bench_views.py: frame and gutters of the 2x2 composite.
@@ -258,7 +260,7 @@ def main() -> None:
     run.add_argument("output", type=Path, metavar="OUTPUT_DIR")
     run.add_argument("--draft", type=Path, metavar="CHECKPOINT12_DRAFT_DIR")
     run.add_argument("--model", default=_MODEL, help="GitHub Copilot model ID (default: %(default)s)")
-    run.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"), default="medium")
+    run.add_argument("--effort", choices=_EFFORTS, default="medium")
     grade = ops.add_parser("grade")
     grade.add_argument("case", type=Path, metavar="SCORE_CASE_DIR")
     grade.add_argument("output", type=Path, metavar="OUTPUT_DIR")
